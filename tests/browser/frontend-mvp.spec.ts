@@ -117,6 +117,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(shortcutMap).toBeVisible();
       await expect(shortcutMap).toContainText("Previous artifact");
       await expect(shortcutMap).toContainText("Inspector or comments");
+      const modifier = await fixture.page.evaluate(() => /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌘" : "Ctrl");
       await expect(shortcutMap.locator("kbd")).toHaveText([
         "K",
         "↑",
@@ -126,12 +127,17 @@ test.describe("Artifact Server frontend MVP", () => {
         "[",
         "]",
         "C",
+        "A",
         "F",
         "?",
+        modifier,
+        "K",
+        "Enter",
+        "Enter",
         "Esc",
         "Shift",
         "Enter",
-        await fixture.page.evaluate(() => /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌘" : "Ctrl"),
+        modifier,
         "\\",
       ]);
       await fixture.page.keyboard.press("Escape");
