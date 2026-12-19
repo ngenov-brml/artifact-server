@@ -239,27 +239,19 @@ function makeContentAccessService(
         principal: command.principal,
         projectId: command.projectId,
       });
-    const current = yield* visibility.requireCurrentVersion(
-      command.principal,
-      project.id,
-      command.artifactId,
-    );
-    yield* authorization.requireContentSession(
-      command.principal,
-      current.artifact,
-    );
-    const target = command.target.kind === "current"
-      ? current.version
-      : (yield* visibility.findVersionOf(
-        current.artifact,
-        command.target.versionId,
-      ))?.version;
+    const read = command.target.kind === "current"
+      ? yield* visibility.requireCurrentVersion(command.principal, project.id, command.artifactId)
+      : yield* visibility.findVersion(
+        command.principal, project.id, command.artifactId, command.target.versionId,
+      );
+    yield* authorization.requireContentSession(command.principal, read.artifact);
+    const target = "saved" in read ? read.saved?.version : read.version;
     if (target === undefined) {
       return yield* Effect.fail(
         new VersionNotFound({message: "The saved version does not exist on this artifact."}),
       );
     }
-    return {artifact: current.artifact, project, target};
+    return {artifact: read.artifact, project, target};
   });
 
   const issueContentBootstrap = Effect.fn(

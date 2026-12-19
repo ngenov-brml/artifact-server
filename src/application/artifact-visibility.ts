@@ -21,7 +21,7 @@ import {
   type PublishedVersion,
   type VersionRecord,
 } from "../core/model.js";
-import type {RestrictedArtifactScope} from "../core/ports.js";
+import type {ArtifactVersionRead, RestrictedArtifactScope} from "../core/ports.js";
 
 /**
  * An artifact record that passed the visibility rule for the principal that
@@ -48,6 +48,12 @@ export interface VisiblePublishedVersion extends PublishedVersion {
  * repository; no application service receives them directly.
  */
 export interface ArtifactVisibilityRepository {
+  readonly findArtifactVersion: ((
+    projectId: string,
+    artifactId: string,
+    versionId: string | null,
+    scope: RestrictedArtifactScope,
+  ) => Effect.Effect<ArtifactVersionRead | null, ArtifactRepositoryFailure>) | undefined;
   readonly findArtifact: (
     projectId: string,
     artifactId: string,
@@ -158,12 +164,12 @@ interface ArtifactVisibilityOperations {
     PublishedVersion,
     ArtifactNotFound | ContentSessionRequired | ArtifactRepositoryFailure
   >;
-  /** Read one artifact the principal may see and one of its saved versions. */
+  /** Read a visible artifact and its current (null) or exact saved version. */
   readonly findVersion: (
     principal: Principal,
     projectId: string,
     artifactId: string,
-    versionId: string,
+    versionId: string | null,
   ) => Effect.Effect<VisibleArtifactVersion, GateFailure>;
   /**
    * Read the publication an idempotency key already produced. The replay is
@@ -288,8 +294,22 @@ function makeArtifactVisibilityService(
       principal: Principal,
       projectId: string,
       artifactId: string,
-      versionId: string,
+      versionId: string | null,
     ) {
+      if (repository.findArtifactVersion !== undefined) {
+        const read = yield* repository.findArtifactVersion(
+          projectId, artifactId, versionId, restrictedArtifactScope(principal),
+        );
+        return {
+          artifact: yield* admit(principal, read?.artifact ?? null),
+          saved: read?.saved ?? null,
+        };
+      }
+      if (versionId === null) {
+        const artifact = yield* requireArtifact(principal, projectId, artifactId);
+        const saved = yield* repository.findVersionRecord(projectId, artifactId, artifact.currentVersionId);
+        return {artifact, saved};
+      }
       // The two reads are independent, so they share one round trip; the
       // version is discarded unless the artifact passes the rule.
       const [artifact, saved] = yield* Effect.all([

@@ -266,6 +266,11 @@ describe("Cloudflare D1 agent dispatch", () => {
     expect(deliveredDispatch.state).toBe("delivered");
     expect(deliveredDispatch.deliveredAt).not.toBeNull();
     await expectDeleteBlocked(worker, published, first);
+    const busy = await readBody(await request(worker, "/api/v1/agents"), agentListSchema);
+    expect(busy.items.find((item) => item.id === agent.id)).toMatchObject({
+      activeDispatchId: dispatchId, activity: "working", lastActivityAt: deliveredDispatch.deliveredAt,
+    });
+    expect(busy.items.find((item) => item.id === bystander.id)?.activeDispatchId).toBeNull();
 
     // Addressed is inferred from thread resolution on the read path, and only
     // once every bundle thread is resolved.
@@ -275,6 +280,8 @@ describe("Cloudflare D1 agent dispatch", () => {
     expect((await getDispatch(worker, dispatchId, projectId)).state)
       .toBe("delivered");
     await resolveThread(worker, published, second);
+    const idle = await readBody(await request(worker, "/api/v1/agents"), agentListSchema);
+    expect(idle.items.find((item) => item.id === agent.id)?.activeDispatchId).toBeNull();
     const addressed = await getDispatch(worker, dispatchId, projectId);
     expect(addressed.state).toBe("addressed");
     expect(addressed.addressedAt).not.toBeNull();
@@ -367,7 +374,22 @@ describe("Cloudflare D1 agent dispatch", () => {
     expect(remaining.items.map(({id}) => id)).toEqual([bystander.id]);
 
     await worker.stop();
+    const database = new DatabaseSync(await findD1DatabaseFile(persistPath));
+    try {
+      database.prepare("UPDATE registered_agents SET last_seen_at = ? WHERE id = ?")
+        .run("2000-01-01T00:00:00.000Z", bystander.id);
+    } finally {
+      database.close();
+    }
     worker = await startWorker(persistPath);
+    const reaped = await readBody(await request(worker, "/api/v1/agents"), agentListSchema);
+    expect(reaped.items).toEqual([]);
+    const reconnected = await registerAgent(worker, {
+      connectionKey: "connection-key-bystander",
+      displayName: "bystander",
+      workingDirectory: "/work/bystander",
+    });
+    expect(reconnected.id).not.toBe(bystander.id);
     const afterRestart = await listDispatches(worker, projectId);
     expect(afterRestart.items.map(({id}) => id)).toEqual([
       failingBundle.id,

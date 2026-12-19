@@ -24,7 +24,7 @@ const publicationSchema = z.object({
   version: z.object({id: z.string(), number: z.number().int().positive()}),
 });
 const artifactListSchema = z.object({
-  artifacts: z.array(z.object({artifact: z.object({id: z.string()})})),
+  artifacts: z.array(z.object({artifact: z.object({id: z.string(), tags: z.array(z.string())})})),
 });
 const versionListSchema = z.object({
   versions: z.array(z.object({
@@ -101,6 +101,30 @@ describe("Cloudflare Worker runtime", () => {
     expect(new URL(committed.links.review).pathname).toBe("/review");
     expect((await putWithGrant()).status).toBe(409);
   }, 60_000);
+
+  it("ART-008-B ART-009-F: D1 returns all sorted tags with an exact catalog match and none for a partial tag", async () => {
+    const file = await stageFile("<h1>Tagged</h1>");
+    const tags = ['draft "one"', "finance, europe", "zeta"];
+    const saved = await worker.fetch(file.commitUrl, {
+      body: JSON.stringify({target: {
+        accessSetting: "account_required", kind: "new_artifact", name: "Tagged", tags: tags.toReversed(),
+      }}),
+      headers: {...authenticatedJsonHeaders(), "Idempotency-Key": "cloudflare-tagged-publication"},
+      method: "POST",
+    });
+    expect(saved.status).toBe(201);
+    const {artifact} = publicationSchema.parse(await saved.json());
+    const headers = authenticatedJsonHeaders();
+    const catalog = async (search: string) => {
+      const response = await worker.fetch(`${origin}/api/v1/artifacts?${new URLSearchParams({search})}`, {headers});
+      expect(response.status).toBe(200);
+      return artifactListSchema.parse(await response.json()).artifacts;
+    };
+    expect(await catalog("Finance, Europe")).toEqual([{artifact: {id: artifact.id, tags}}]);
+    expect(await catalog("Finance, Eur")).toEqual([]);
+    const details = await worker.fetch(`${origin}/api/v1/artifacts/${artifact.id}`, {headers});
+    expect(await details.json()).toMatchObject({artifact: {id: artifact.id, tags}});
+  }, 30_000);
 
   it("ART-012: a populated older D1 schema upgrades saved artifacts and retries to annotate", async () => {
     const source = "<h1>Pre-feature D1 artifact</h1>";

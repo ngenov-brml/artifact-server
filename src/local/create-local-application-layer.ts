@@ -296,9 +296,15 @@ export function createApplicationLayer(
       catch: (cause) => repositoryFailure("findArtifactViewer", cause),
     }),
   };
+  const findArtifactVersion = adapters.repository.findArtifactVersion?.bind(adapters.repository);
   const visibilityDependencies: ArtifactVisibilityDependencies = {
     directory: memberDirectory,
     repository: {
+      findArtifactVersion: findArtifactVersion === undefined ? undefined :
+        (projectId, artifactId, versionId, scope) => Effect.tryPromise({
+          try: () => findArtifactVersion(projectId, artifactId, versionId, scope),
+          catch: (cause) => repositoryFailure("findArtifactVersion", cause),
+        }),
       findArtifact: (projectId, artifactId) =>
         Effect.tryPromise({
           try: () => adapters.repository.findArtifact(projectId, artifactId),

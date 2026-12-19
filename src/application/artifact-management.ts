@@ -357,25 +357,8 @@ function makeArtifactManagementService(
     },
   );
 
-  const getArtifact = Effect.fn("ArtifactManagementService.getArtifact")(
-    function*(command: ReadArtifactCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
-      const artifact = yield* visibility.requireArtifact(
-        command.principal,
-        project.id,
-        command.artifactId,
-      );
-      yield* authorization.requireArtifactRead(command.principal);
-      const current = yield* requireVersion(artifact, artifact.currentVersionId);
-      return {artifact, current};
-    },
-  );
-
-  const getVersionDetails = Effect.fn("ArtifactManagementService.getVersionDetails")(
-    function*(command: ReadArtifactVersionCommand) {
+  const readVersion = Effect.fn("ArtifactManagementService.readVersion")(
+    function*(command: ReadArtifactCommand, versionId: string | null) {
       const project = yield* resolveProjectForRead(
         command.principal,
         command.projectId,
@@ -384,7 +367,7 @@ function makeArtifactManagementService(
         command.principal,
         project.id,
         command.artifactId,
-        command.versionId,
+        versionId,
       );
       yield* authorization.requireArtifactRead(command.principal);
       if (version === null) {
@@ -395,6 +378,16 @@ function makeArtifactManagementService(
       return {artifact, saved: version};
     },
   );
+
+  const getArtifact = Effect.fn("ArtifactManagementService.getArtifact")(
+    function*(command: ReadArtifactCommand) {
+      const {artifact, saved: current} = yield* readVersion(command, null);
+      return {artifact, current};
+    },
+  );
+
+  const getVersionDetails = (command: ReadArtifactVersionCommand) =>
+    readVersion(command, command.versionId);
 
   const getVersion = Effect.fn("ArtifactManagementService.getVersion")(
     function*(command: ReadArtifactVersionCommand) {

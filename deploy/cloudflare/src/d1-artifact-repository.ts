@@ -288,6 +288,8 @@ const gitHistoryMappingRowSchema = z.object({
   repositoryName: z.string(),
   versionId: z.string(),
 });
+const tagsSchema = z.string().transform((value) => z.array(z.string()).parse(JSON.parse(value)));
+const inventoryRowSchema = publicLinkInventoryRowSchema.extend({tags: tagsSchema});
 const artifactRowSchema = z.object({
   reviewMode: reviewModeSchema,
   accessSetting: accessSettingSchema,
@@ -298,12 +300,12 @@ const artifactRowSchema = z.object({
   id: z.string(),
   name: z.string(),
   projectId: z.string(),
+  tags: tagsSchema,
 });
 const artifactListRowSchema = artifactRowSchema.extend({
   commentCount: z.coerce.number().int().nonnegative(),
   versionCount: z.coerce.number().int().positive(),
 });
-const tagRowSchema = z.object({artifactId: z.string(), tag: z.string()});
 const versionRowSchema = z.object({
   artifactId: z.string(),
   contentToken: z.string(),
@@ -467,13 +469,9 @@ const agentDispatchStateSchema = z.enum([
   agentDispatchStates.failed,
   agentDispatchStates.queued,
 ]);
-const workingDispatchRowSchema = z.object({
-  agentId: z.string(),
-  id: z.string(),
-});
-const latestDispatchTransitionRowSchema = z.object({
-  agentId: z.string(),
-  latestAt: z.string().nullable(),
+const agentPresenceSchema = z.object({
+  activeDispatchId: z.string().nullable(),
+  latestDispatchTransitionAt: z.string().nullable(),
 });
 const clearableThreadRowSchema = z.object({
   dispatchState: agentDispatchStateSchema.nullable(),
@@ -529,13 +527,20 @@ const versionContentRowSchema = z.object({
   versionId: z.string(),
 });
 
+// Tags are bounded to 20 per artifact. Read them with their parent so even a
+// full catalog page takes one D1 statement and one consistent snapshot.
+const artifactTags = (alias: "artifact" | "artifacts") => `(
+  SELECT json_group_array(tag) FROM (
+    SELECT tag FROM artifact_tags WHERE artifact_id = ${alias}.id ORDER BY tag
+  )
+) AS tags`;
 const artifactSelect = `
   SELECT id, project_id AS projectId, name,
     review_mode AS reviewMode,
     ${accessSettingSql()} AS accessSetting,
     owner_principal_id AS ownerPrincipalId,
     current_version_id AS currentVersionId,
-    created_at AS createdAt, deleted_at AS deletedAt
+    created_at AS createdAt, deleted_at AS deletedAt, ${artifactTags("artifacts")}
   FROM artifacts
 `;
 const versionSelect = `
@@ -545,6 +550,22 @@ const versionSelect = `
     publisher_principal_id AS publisherPrincipalId, created_at AS createdAt
   FROM versions
 `;
+// Keep the release pointer and its version in the same read, including when
+// a concurrent publish or restore changes which version is current.
+const publicationSelect = `
+  SELECT a.*, v.id AS versionId, v.createdAt AS versionCreatedAt,
+    v.artifactId, v.number, v.manifestDigest, v.entryPath, v.routingMode,
+    v.contentToken, v.publisherPrincipalId
+  FROM (${artifactSelect}) a LEFT JOIN (${versionSelect}) v
+    ON v.artifactId = a.id AND v.projectId = a.projectId
+`;
+const publishedVersionSchema = versionRowSchema.omit({createdAt: true, id: true}).extend({
+  versionCreatedAt: z.string(),
+  versionId: z.string(),
+}).transform(({versionCreatedAt, versionId, ...version}) => ({
+  ...version, createdAt: versionCreatedAt, id: versionId,
+}));
+const selectedVersionSchema = z.object({versionId: z.string().nullable()});
 const commentThreadSelect = `
   SELECT t.id, t.installation_id AS installationId,
     t.project_id AS projectId, t.artifact_id AS artifactId,
@@ -705,33 +726,15 @@ export function createD1ArtifactRepository(
       });
     }
   };
-  const readTags = async (artifactId: string): Promise<readonly string[]> => {
-    const result = await database.prepare(`
-      SELECT artifact_id AS artifactId, tag FROM artifact_tags
-      WHERE artifact_id = ? ORDER BY tag
-    `).bind(artifactId).all<z.input<typeof tagRowSchema>>();
-    return result.results.map((row) => tagRowSchema.parse(row).tag);
-  };
   const readArtifactOrNull = async (
     projectId: string,
     artifactId: string,
     includeDeleted = false,
   ): Promise<ArtifactRecord | null> => {
-    const [artifactResult, tagsResult] = await database.batch([
-      database.prepare(`${artifactSelect}
-        WHERE project_id = ? AND id = ? ${includeDeleted ? "" : "AND deleted_at IS NULL"}
-      `).bind(projectId, artifactId),
-      database.prepare(`
-        SELECT artifact_id AS artifactId, tag FROM artifact_tags
-        WHERE artifact_id = ? ORDER BY tag
-      `).bind(artifactId),
-    ]);
-    const row = artifactResult?.results[0] ?? null;
-    if (row === null) return null;
-    const artifact = artifactRowSchema.parse(row);
-    const tags = (tagsResult?.results ?? [])
-      .map((tagRow) => tagRowSchema.parse(tagRow).tag);
-    return {...artifact, tags};
+    const row = await database.prepare(`${artifactSelect}
+      WHERE project_id = ? AND id = ? ${includeDeleted ? "" : "AND deleted_at IS NULL"}
+    `).bind(projectId, artifactId).first<z.input<typeof artifactRowSchema>>();
+    return row === null ? null : artifactRowSchema.parse(row);
   };
   const readArtifact = async (
     projectId: string,
@@ -757,13 +760,11 @@ export function createD1ArtifactRepository(
     versionId: string,
     replayed: boolean,
   ): Promise<PublishedVersion> => {
-    const versionRow = await database.prepare(`${versionSelect}
-      WHERE project_id = ? AND id = ?
-    `).bind(projectId, versionId).first<z.input<typeof versionRowSchema>>();
-    if (versionRow === null) throw new Error(`Saved version ${versionId} is missing.`);
-    const version = versionRowSchema.parse(versionRow);
-    const artifact = await readArtifact(projectId, version.artifactId);
-    return {artifact, replayed, version};
+    const row = await database.prepare(`${publicationSelect}
+      WHERE a.deletedAt IS NULL AND v.projectId = ? AND v.id = ?
+    `).bind(projectId, versionId).first();
+    if (row === null) throw new ArtifactNotFound({message: "The artifact does not exist."});
+    return {artifact: artifactRowSchema.parse(row), replayed, version: publishedVersionSchema.parse(row)};
   };
   const readIdempotency = async (
     projectId: string,
@@ -2443,19 +2444,44 @@ export function createD1ArtifactRepository(
     },
     findIdempotentPublication,
     findArtifact: (projectId, artifactId) => readArtifactOrNull(projectId, artifactId),
+    findArtifactVersion: async (projectId, artifactId, versionId, scope) => {
+      // Use the release pointer from this transaction for both statements.
+      // Keep entries as rows, so a large manifest never becomes one JSON cell.
+      const parameters = [versionId, projectId, artifactId, ...restrictedScopeParameters(scope)];
+      const [details, entries] = await database.batch([
+        database.prepare(`${publicationSelect}
+          AND v.id = COALESCE(?, a.currentVersionId)
+          WHERE a.projectId = ? AND a.id = ? AND a.deletedAt IS NULL
+            AND (a.accessSetting <> 'restricted' OR ? = 1 OR a.ownerPrincipalId = ?)
+        `).bind(...parameters),
+        database.prepare(`
+          SELECT e.path, e.size, e.media_type AS mediaType, e.sha256, e.disposition
+          FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.project_id = a.project_id
+          JOIN manifest_entries e ON e.version_id = v.id
+          WHERE v.id = COALESCE(?, a.current_version_id)
+            AND a.project_id = ? AND a.id = ? AND a.deleted_at IS NULL
+            AND (a.restricted = 0 OR ? = 1 OR a.owner_principal_id = ?)
+          ORDER BY e.path
+        `).bind(...parameters),
+      ]);
+      const row = details?.results[0];
+      if (row === undefined) return null;
+      const artifact = artifactRowSchema.parse(row);
+      if (selectedVersionSchema.parse(row).versionId === null) return {artifact, saved: null};
+      const version = publishedVersionSchema.parse(row);
+      const stored = (entries?.results ?? []).map((entry) => entryRowSchema.parse(entry));
+      return {artifact, saved: {manifest: buildManifest(version, stored), version}};
+    },
     findArtifactForAdministration: (projectId, artifactId) =>
       readArtifactOrNull(projectId, artifactId, true),
     findCurrentVersion: async (projectId, artifactId) => {
-      const row = await database.prepare(`
-        SELECT project_id AS projectId, current_version_id AS currentVersionId
-        FROM artifacts WHERE (? IS NULL OR project_id = ?) AND id = ? AND deleted_at IS NULL
-      `).bind(projectId, projectId, artifactId).first<{
-        readonly currentVersionId: string;
-        readonly projectId: string;
-      }>();
-      return row === null
-        ? null
-        : readPublishedVersion(row.projectId, row.currentVersionId, false);
+      const row = await database.prepare(`${publicationSelect}
+        WHERE a.deletedAt IS NULL AND (? IS NULL OR a.projectId = ?)
+          AND a.id = ? AND v.id = a.currentVersionId
+      `).bind(projectId, projectId, artifactId).first();
+      return row === null ? null : {
+        artifact: artifactRowSchema.parse(row), replayed: false, version: publishedVersionSchema.parse(row),
+      };
     },
     findVersionRecord: async (projectId, artifactId, versionId) => {
       const [versionResult, entriesResult] = await database.batch([
@@ -2475,9 +2501,11 @@ export function createD1ArtifactRepository(
       return {manifest: buildManifest(version, stored), version};
     },
     listArtifactVersions: async (projectId, artifactId) => {
-      if (await readArtifactOrNull(projectId, artifactId) === null) return [];
       const result = await database.prepare(`${versionSelect}
-        WHERE project_id = ? AND artifact_id = ? ORDER BY number DESC
+        WHERE project_id = ? AND artifact_id = ? AND EXISTS (
+          SELECT 1 FROM artifacts a WHERE a.id = versions.artifact_id
+            AND a.project_id = versions.project_id AND a.deleted_at IS NULL
+        ) ORDER BY number DESC
       `).bind(projectId, artifactId).all<z.input<typeof versionRowSchema>>();
       return result.results.map((row) => versionRowSchema.parse(row));
     },
@@ -2568,6 +2596,7 @@ export function createD1ArtifactRepository(
           SELECT id, project_id AS projectId, name,
             review_mode AS reviewMode,
             ${accessSettingSql()} AS accessSetting,
+            ${artifactTags("artifacts")},
             owner_principal_id AS ownerPrincipalId,
             current_version_id AS currentVersionId,
             created_at AS createdAt, deleted_at AS deletedAt,
@@ -2611,12 +2640,8 @@ export function createD1ArtifactRepository(
         command.limit + 1,
       ).all<z.input<typeof artifactListRowSchema>>();
       const parsed = result.results.map((row) => artifactListRowSchema.parse(row));
-      const items = await Promise.all(
-        parsed.slice(0, command.limit).map(async (artifact) =>
-          Object.assign({}, artifact, {tags: await readTags(artifact.id)})),
-      );
       return pageResult(
-        items,
+        parsed.slice(0, command.limit),
         parsed,
         command.limit,
         command.sort === "comments" ? ({commentCount}) => commentCount : null,
@@ -2630,6 +2655,7 @@ export function createD1ArtifactRepository(
           artifact.id AS artifactId,
           artifact.project_id AS projectId,
           artifact.name AS artifactName,
+          ${artifactTags("artifact")},
           artifact.review_mode AS reviewMode,
           artifact.access_setting AS accessSetting,
           artifact.owner_principal_id AS ownerPrincipalId,
@@ -2666,11 +2692,11 @@ export function createD1ArtifactRepository(
         command.cursor?.createdAt ?? null,
         command.cursor?.id ?? null,
         command.limit + 1,
-      ).all<z.output<typeof publicLinkInventoryRowSchema>>();
+      ).all<z.input<typeof inventoryRowSchema>>();
       const parsedRows = result.results.map((row) =>
-        publicLinkInventoryRowSchema.parse(row)
+        inventoryRowSchema.parse(row)
       );
-      const artifacts = await Promise.all(parsedRows.map(async (row) => ({
+      const artifacts = parsedRows.map((row) => ({
         accessSetting: row.accessSetting,
         reviewMode: row.reviewMode,
         createdAt: row.artifactCreatedAt,
@@ -2680,8 +2706,8 @@ export function createD1ArtifactRepository(
         name: row.artifactName,
         ownerPrincipalId: row.ownerPrincipalId,
         projectId: row.projectId,
-        tags: await readTags(row.artifactId),
-      })));
+        tags: row.tags,
+      }));
       return publicLinkPageFromRows(parsedRows, artifacts, command.limit);
     },
     listArtifactActions: async (command: ListArtifactActions): Promise<ArtifactActionPage> => {
@@ -3840,68 +3866,39 @@ export function createD1ArtifactRepository(
       installationScope: string,
       now: string,
     ): Promise<readonly RegisteredAgentPresence[]> => {
-      // Rows are disposable liveness records: reap what stopped polling in
-      // the same batch that reads the survivors and their dispatch-derived
-      // presence facts (spec §3.2) — no stored activity writes.
-      const results = await database.batch<object>([
-        database.prepare(`
-          DELETE FROM registered_agents
-          WHERE installation_id = ? AND last_seen_at < ?
-        `).bind(
-          installationScope,
-          isoBefore(now, registeredAgentRetentionMilliseconds),
-        ),
-        database.prepare(`${registeredAgentSelect}
-          WHERE installation_id = ? ORDER BY created_at ASC, id ASC
-        `).bind(installationScope),
-        // The newest claimed/delivered dispatch whose bundle threads are not
-        // all resolved is the dispatch the agent is working.
-        database.prepare(`
-          SELECT d.id, d.agent_id AS agentId FROM agent_dispatches d
-          WHERE d.installation_id = ? AND d.state IN ('claimed', 'delivered')
+      // Review polls this route. Restrict both lookups to each registered
+      // agent instead of transferring the installation's dispatch history.
+      const cutoff = isoBefore(now, registeredAgentRetentionMilliseconds);
+      const listed = await database.prepare(`
+        SELECT a.*, (
+          SELECT d.id FROM agent_dispatches d
+          WHERE d.installation_id = a.installationId AND d.agent_id = a.id
+            AND d.state IN ('claimed', 'delivered')
             AND (
               SELECT COUNT(*) FROM json_each(d.thread_ids_json) member
               JOIN comment_threads t
                 ON t.id = member.value AND t.state = 'resolved'
             ) < json_array_length(d.thread_ids_json)
-          ORDER BY d.updated_at DESC, d.id DESC
-        `).bind(installationScope),
-        database.prepare(`
-          SELECT agent_id AS agentId, MAX(updated_at) AS latestAt
-          FROM agent_dispatches WHERE installation_id = ?
-          GROUP BY agent_id
-        `).bind(installationScope),
-      ]);
-      const listed = results[1];
-      const working = results[2];
-      const transitions = results[3];
-      if (
-        listed === undefined || working === undefined ||
-        transitions === undefined
-      ) {
-        throw new Error("D1 did not return the registered-agent listing.");
-      }
-      const activeByAgent = new Map<string, string>();
-      for (const row of z.array(workingDispatchRowSchema).parse(working.results)) {
-        if (!activeByAgent.has(row.agentId)) {
-          activeByAgent.set(row.agentId, row.id);
-        }
-      }
-      const latestByAgent = new Map<string, string>();
-      for (
-        const row of z.array(latestDispatchTransitionRowSchema)
-          .parse(transitions.results)
-      ) {
-        if (row.latestAt !== null) latestByAgent.set(row.agentId, row.latestAt);
-      }
-      return listed.results.map((row) => {
+          ORDER BY d.updated_at DESC, d.id DESC LIMIT 1
+        ) AS activeDispatchId, (
+          SELECT MAX(d.updated_at) FROM agent_dispatches d
+          WHERE d.installation_id = a.installationId AND d.agent_id = a.id
+        ) AS latestDispatchTransitionAt
+        FROM (${registeredAgentSelect}) a
+        WHERE a.installationId = ? ORDER BY a.createdAt ASC, a.id ASC
+      `).bind(installationScope).all();
+      const agents: RegisteredAgentPresence[] = [];
+      for (const row of listed.results) {
         const agent = registeredAgentRowSchema.parse(row);
-        return {
-          activeDispatchId: activeByAgent.get(agent.id) ?? null,
-          agent,
-          latestDispatchTransitionAt: latestByAgent.get(agent.id) ?? null,
-        };
-      });
+        if (agent.lastSeenAt >= cutoff) agents.push({agent, ...agentPresenceSchema.parse(row)});
+      }
+      if (agents.length !== listed.results.length) {
+        // Re-check last_seen_at on the write so a concurrent poll wins.
+        await database.prepare(`
+          DELETE FROM registered_agents WHERE installation_id = ? AND last_seen_at < ?
+        `).bind(installationScope, cutoff).run();
+      }
+      return agents;
     },
     recordActivity: async (command: RecordAgentActivity): Promise<void> => {
       // Beacons are display metadata: the newest write wins unconditionally,

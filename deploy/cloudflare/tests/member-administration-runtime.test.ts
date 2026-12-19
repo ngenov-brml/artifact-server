@@ -272,6 +272,21 @@ describe("Cloudflare D1 restricted artifacts", () => {
     expect(stale.status).toBe(409);
     expect(failureSchema.parse(await stale.json()).error.code).toBe("ARTIFACT_MUTATION_CONFLICT");
     expect((await readArtifact(plainMember, published.id)).status).toBe(404);
+    const versionUrl = `${origin}/api/v1/artifacts/${published.id}/versions/${published.currentVersionId}`;
+    const readFile = (member: SeededMember) => worker.fetch(`${versionUrl}/file?path=index.html`, {
+      headers: {Cookie: sessionCookie(member)},
+    });
+    expect((await readFile(plainMember)).status).toBe(404);
+    expect(await (await readFile(firstAdministrator)).text()).toBe("<h1>Handover</h1>");
+    const blockedLease = await worker.fetch(`${versionUrl}/preview-leases`, {
+      headers: {
+        Cookie: sessionCookie(plainMember), Origin: origin, "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin", "X-CSRF-Token": plainMember.csrf,
+      },
+      method: "POST",
+    });
+    expect(blockedLease.status).toBe(404);
+    expect(failureSchema.parse(await blockedLease.json()).error.code).toBe("ARTIFACT_NOT_FOUND");
     const kept = await readArtifact(firstAdministrator, published.id);
     expect(kept.status).toBe(200);
     expect(artifactEnvelopeSchema.parse(await kept.json()).artifact.accessSetting)
@@ -307,6 +322,7 @@ describe("Cloudflare D1 restricted artifacts", () => {
       ownerPrincipalId: plainMember.id,
     });
     expect((await readArtifact(secondAdministrator, published.id)).status).toBe(200);
+    expect(await (await readFile(plainMember)).text()).toBe("<h1>Handover</h1>");
   }, 60_000);
 
   it("VIS-002: a saved restricted access change still replays as restricted after the review-mode rebuild upgrades D1", async () => {

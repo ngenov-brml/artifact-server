@@ -664,6 +664,12 @@ export interface ProjectRepository {
   setProjectArchive(command: SetProjectArchive): Promise<ProjectRecord>;
 }
 
+/** One live artifact and its requested version, if that version belongs to it. */
+export interface ArtifactVersionRead {
+  readonly artifact: ArtifactRecord;
+  readonly saved: ArtifactVersion | null;
+}
+
 export interface ArtifactRepository {
   assertPublicationSourceReady(
     source: PublicationSource,
@@ -678,6 +684,13 @@ export interface ArtifactRepository {
   changeTags(command: ChangeArtifactTags): Promise<ArtifactState>;
   deleteArtifact(command: DeleteArtifact): Promise<ArtifactDeletion>;
   findArtifact(projectId: string, artifactId: string): Promise<ArtifactRecord | null>;
+  /** Providers with snapshot reads can resolve the release (null) or an exact ID in one trip. */
+  findArtifactVersion?(
+    projectId: string,
+    artifactId: string,
+    versionId: string | null,
+    scope: RestrictedArtifactScope,
+  ): Promise<ArtifactVersionRead | null>;
   findArtifactForAdministration(
     projectId: string,
     artifactId: string,
