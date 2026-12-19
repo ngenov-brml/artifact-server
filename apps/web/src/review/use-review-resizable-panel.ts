@@ -1,6 +1,6 @@
-import {type MotionValue, useMotionValue} from "motion/react";
 import {
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -15,6 +15,7 @@ interface ReviewResizablePanelOptions {
   readonly onClick: () => void;
   readonly onSnapClose: () => void;
   readonly onSnapOpen: () => void;
+  readonly panelRef: RefObject<HTMLElement | null>;
   readonly side: "left" | "right";
   readonly snapCloseRatio?: number;
   readonly storageKey: string;
@@ -30,7 +31,6 @@ export interface ReviewResizeHandleBindings {
 export interface ReviewPanelResize {
   readonly handleBindings: ReviewResizeHandleBindings;
   readonly isDragging: boolean;
-  readonly liveWidth: MotionValue<number>;
   readonly maxWidth: number;
   readonly minWidth: number;
   readonly resetWidth: () => void;
@@ -76,6 +76,7 @@ export function useReviewResizablePanel({
   onClick,
   onSnapClose,
   onSnapOpen,
+  panelRef,
   side,
   snapCloseRatio = 0.5,
   storageKey,
@@ -97,13 +98,15 @@ export function useReviewResizablePanel({
   const animationFrameRef = useRef<number | null>(null);
   const activeCleanupRef = useRef<(() => void) | null>(null);
 
-  const liveWidth = useMotionValue(width);
+  const paintWidth = useCallback((next: number): void => {
+    widthRef.current = next;
+    if (panelRef.current !== null) panelRef.current.style.width = `${next}px`;
+  }, [panelRef]);
   const commitWidth = useCallback((requestedWidth: number): void => {
     const next = clamp(requestedWidth, minWidth, maxWidth);
-    widthRef.current = next;
-    liveWidth.set(next);
+    paintWidth(next);
     setWidth(next);
-  }, [liveWidth, maxWidth, minWidth]);
+  }, [paintWidth, maxWidth, minWidth]);
 
   const resetWidth = useCallback((): void => {
     try {
@@ -160,13 +163,13 @@ export function useReviewResizablePanel({
     if (snappedClosedRef.current) {
       if (rawWidth < closeThreshold) return;
       snappedClosedRef.current = false;
+      commitWidth(rawWidth);
       onSnapOpenRef.current();
+      return;
     }
 
-    const nextWidth = clamp(rawWidth, minWidth, maxWidth);
-    widthRef.current = nextWidth;
-    liveWidth.set(nextWidth);
-  }, [commitWidth, liveWidth, maxWidth, minWidth, side, snapCloseRatio]);
+    paintWidth(clamp(rawWidth, minWidth, maxWidth));
+  }, [commitWidth, maxWidth, minWidth, paintWidth, side, snapCloseRatio]);
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>): void => {
     if (event.button !== 0) return;
@@ -239,7 +242,6 @@ export function useReviewResizablePanel({
       style: {touchAction: "none"},
     },
     isDragging,
-    liveWidth,
     maxWidth,
     minWidth,
     resetWidth,

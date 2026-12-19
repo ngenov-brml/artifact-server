@@ -751,3 +751,39 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
 +    scrollToAnnotation: (id) => post({ type: `${PREFIX}scroll-to`, id }),
    };
  }
+diff --git a/utils/generateIdentity.ts b/utils/generateIdentity.ts
+--- a/utils/generateIdentity.ts
++++ b/utils/generateIdentity.ts
+@@ -1,29 +1,5 @@
+-/**
+- * Tater name generator — pure function, no storage dependencies.
+- *
+- * Extracted to its own module to avoid circular imports:
+- * settings.ts needs this for the default value, and identity.ts
+- * needs configStore (which imports settings.ts).
+- */
+-
+-import { uniqueUsernameGenerator, adjectives, nouns } from 'unique-username-generator';
+-
+-/**
+- * Generate a new random tater identity.
+- * Format: {adjective}-{noun}-tater
+- * Examples: "swift-falcon-tater", "gentle-crystal-tater"
+- */
++// Artifact Server stamps the authenticated author on the server. This
++// embedded viewer has no anonymous identity or need for name dictionaries.
+ export function generateIdentity(): string {
+-  // Use a unique separator to split adjective from noun, avoiding issues
+-  // with compound words that contain hyphens (e.g., "behind-the-scenes")
+-  const generated = uniqueUsernameGenerator({
+-    dictionaries: [adjectives, nouns],
+-    separator: '|||',
+-    style: 'lowerCase',
+-    randomDigits: 0,
+-    length: 50, // Prevent word truncation (default is too short)
+-  });
+-
+-  const [adjective, noun] = generated.split('|||');
+-  return `${adjective}-${noun}-tater`;
++  return "";
+ }

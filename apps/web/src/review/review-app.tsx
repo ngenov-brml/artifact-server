@@ -408,6 +408,7 @@ function ArtifactReview({
     onClick: () => setCatalogOpen(false),
     onSnapClose: () => setCatalogOpen(false),
     onSnapOpen: () => setCatalogOpen(true),
+    panelRef: catalogPanelRef,
     side: "left",
     storageKey: "artifact-review-catalog-width",
   });
@@ -418,6 +419,7 @@ function ArtifactReview({
     onClick: () => setInspectorOpen(false),
     onSnapClose: () => setInspectorOpen(false),
     onSnapOpen: () => setInspectorOpen(true),
+    panelRef: inspectorPanelRef,
     side: "right",
     storageKey: "artifact-review-inspector-width",
   });

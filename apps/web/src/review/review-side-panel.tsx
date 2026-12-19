@@ -1,4 +1,3 @@
-import {motion} from "motion/react";
 import {type ReactNode, type RefObject, useId} from "react";
 
 import {ReviewPanelEdge} from "./review-panel-edge.tsx";
@@ -34,15 +33,15 @@ export function ReviewSidePanel({
   return (
     <div className="as-panel-assembly" data-side={side} inert={inert}>
       {side === "right" ? edge : null}
-      <motion.aside
+      <aside
         aria-label={label}
         className={`as-${panel}`}
         id={id}
         ref={panelRef}
-        style={{width: resize.liveWidth}}
+        style={{width: resize.width}}
       >
         {children}
-      </motion.aside>
+      </aside>
       {side === "left" ? edge : null}
     </div>
   );
