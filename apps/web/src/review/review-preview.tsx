@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import {api, type ArtifactVersion} from "@/api/client";
 
+import {mediaTypeEssence} from "./review-document-source.ts";
 import {
   canRetryPreview,
   TerminalPreviewState,
@@ -256,8 +257,4 @@ function NativeMediaPreview({
       ) : null}
     </div>
   );
-}
-
-function mediaTypeEssence(mediaType: string): string {
-  return mediaType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 }

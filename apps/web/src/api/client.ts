@@ -149,6 +149,9 @@ const manifestEntrySchema = z.object({
   size: z.number(),
 });
 
+const listedEntrySchema = manifestEntrySchema.pick({mediaType: true, path: true, size: true});
+export type ListedEntry = z.infer<typeof listedEntrySchema>;
+
 const versionSchema = z.object({
   artifactId: z.string(),
   contentToken: z.string(),
@@ -273,6 +276,7 @@ export interface ArtifactPage {
   readonly artifacts: readonly {
     readonly artifact: Artifact;
     readonly commentCount: number;
+    readonly entry?: ListedEntry | undefined;
     readonly links: {
       readonly artifact: string;
       readonly management: string;
@@ -364,6 +368,7 @@ const artifactPageSchema: z.ZodType<ArtifactPage> = z.object({
   artifacts: z.array(z.object({
     artifact: artifactSchema,
     commentCount: z.number().int().nonnegative(),
+    entry: listedEntrySchema.optional(),
     links: z.object({ artifact: z.url(), management: z.url() }),
     versionCount: z.number().int().positive(),
   })),
@@ -962,10 +967,12 @@ export const api = {
     search = "",
     options: {
       readonly comments?: "all" | "with" | "without";
+      readonly includeEntry?: boolean;
       readonly sort?: "comments" | "newest";
     } = {},
   ) => {
     const query = new URLSearchParams({ limit: "25", projectId });
+    if (options.includeEntry) query.set("includeEntry", "1");
     query.set("comments", options.comments ?? "all");
     query.set("sort", options.sort ?? "newest");
     if (cursor !== null) query.set("cursor", cursor);
@@ -990,11 +997,12 @@ export const api = {
     z.object({
       artifactId: z.string(),
       versions: z.array(z.object({
+        entry: listedEntrySchema.optional(),
         links: z.object({ review: z.url(), version: z.url() }),
         version: versionSchema,
       })),
     }),
-    `/api/v1/artifacts/${encodeURIComponent(artifactId)}/versions?${projectQuery(projectId)}`,
+    `/api/v1/artifacts/${encodeURIComponent(artifactId)}/versions?${projectQuery(projectId)}&includeEntry=1`,
   ).then(({ versions }) => versions),
   version: (projectId: string, artifactId: string, versionId: string) => request(
     artifactVersionSchema,

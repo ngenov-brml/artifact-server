@@ -1,4 +1,4 @@
-import {api, type ArtifactVersion} from "@/api/client";
+import {api, type ArtifactVersion, type ListedEntry} from "@/api/client";
 import type {PreviewEntry} from "./review-document-frame.tsx";
 
 // Scope reuse to the exact version object returned by an authorized read.
@@ -13,6 +13,36 @@ const maxCachedFiles = 4;
 const maxCachedFileBytes = 1_048_576;
 const leaseRenewalMarginMs = 30_000;
 
+export function mediaTypeEssence(mediaType: string): string {
+  return mediaType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+
+/**
+ * A deliberate selection already identifies the version. Start its small
+ * text file alongside metadata, never on hover or for native media. Only
+ * hand it to the matching, independently authorized manifest.
+ */
+export function startDocumentRead(
+  projectId: string,
+  artifactId: string,
+  versionId: string | null,
+  entry: ListedEntry | undefined,
+) {
+  if (!versionId || !entry || entry.size > maxCachedFileBytes) return undefined;
+  const type = mediaTypeEssence(entry.mediaType);
+  if (type !== "text/html" && type !== "text/markdown") return undefined;
+  const request = api.versionFile(projectId, artifactId, versionId, entry.path);
+  // The metadata request can fail or be superseded before the file settles.
+  void request.catch(() => undefined);
+  return (version: ArtifactVersion): void => {
+    if (version.version.projectId !== projectId || version.version.artifactId !== artifactId
+      || version.version.id !== versionId || version.manifest.entryPath !== entry.path) return;
+    const exact = version.manifest.entries.find(({path}) => path === entry.path);
+    if (exact?.mediaType !== entry.mediaType || exact.size !== entry.size) return;
+    documents.set(version, new Map([[entry.path, request]]));
+  };
+}
+
 /** Share small immutable sources, including requests still in flight. */
 export function documentSource(
   projectId: string,
@@ -21,11 +51,10 @@ export function documentSource(
   entry: PreviewEntry,
 ): Promise<string> {
   const files = documents.get(version) ?? new Map<string, Promise<string>>();
-  const cached = files.get(entry.path);
-  if (cached !== undefined) return cached;
-  const request = api.versionFile(projectId, artifactId, version.version.id, entry.path);
+  const request = files.get(entry.path)
+    ?? api.versionFile(projectId, artifactId, version.version.id, entry.path);
   if (entry.size > maxCachedFileBytes) return request;
-  if (files.size >= maxCachedFiles) {
+  if (!files.has(entry.path) && files.size >= maxCachedFiles) {
     const oldest = files.keys().next();
     if (!oldest.done) files.delete(oldest.value);
   }

@@ -161,6 +161,7 @@ test("CMT-016-B MDV-003-B DRF-001-B: switches reuse one viewer, with separate sa
   const fixture = await startBrowserFixture(browser);
   const {page} = fixture;
   const release = Promise.withResolvers<void>();
+  const releaseOther = Promise.withResolvers<void>();
   try {
     await localLogin(fixture);
     const early = await publishFiles(fixture, [htmlFile("index.html", "Early")]);
@@ -181,6 +182,10 @@ test("CMT-016-B MDV-003-B DRF-001-B: switches reuse one viewer, with separate sa
     // would therefore reach the real file handler and object store.
     await page.route(`**/versions/${early.version.id}?*`, async (route) => {
       await release.promise;
+      await route.continue();
+    });
+    await page.route(`**/artifacts/${other.artifact.id}?*`, async (route) => {
+      await releaseOther.promise;
       await route.continue();
     });
     await page.goto(workspace(latest.links.review));
@@ -208,7 +213,9 @@ test("CMT-016-B MDV-003-B DRF-001-B: switches reuse one viewer, with separate sa
     expect(requests.filter((path) => path.endsWith("/file"))).toHaveLength(2);
 
     await page.getByRole("tab", {name: "History"}).click();
+    const earlyFile = page.waitForResponse(`**/versions/${early.version.id}/file?*`);
     await page.getByRole("button", {name: /^Version 1/u}).click();
+    expect((await earlyFile).status()).toBe(200);
     await expect(viewer.locator("iframe")).toHaveCount(0);
     await expect(page.locator(".as-artifact-frame")).toBeHidden();
     release.resolve();
@@ -223,7 +230,11 @@ test("CMT-016-B MDV-003-B DRF-001-B: switches reuse one viewer, with separate sa
     await expect(field).toHaveValue("Current version draft");
     await field.press("Escape");
 
+    const otherFile = page.waitForResponse(`**/versions/${other.version.id}/file?*`);
     await page.getByRole("button", {name: /^Other ·/u}).click();
+    expect((await otherFile).status()).toBe(200);
+    await expect(viewer.locator("iframe")).toHaveCount(0);
+    releaseOther.resolve();
     await expect(heading).toHaveText("Another survey");
     expect(new URL(page.url()).searchParams.get("version")).toBe(other.version.id);
     await expect(field).toHaveCount(0);
@@ -232,6 +243,52 @@ test("CMT-016-B MDV-003-B DRF-001-B: switches reuse one viewer, with separate sa
     expect(requests.filter((path) => path.endsWith("/file"))).toHaveLength(4);
   } finally {
     release.resolve();
+    releaseOther.resolve();
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("VIS-002-F PRV-001-B MDV-001-F: a file cannot outrun a denied target, and selection skips media and oversized Markdown", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  const deny = Promise.withResolvers<void>();
+  try {
+    await localLogin(fixture);
+    const first = await publishFiles(fixture, [htmlFile("index.html", "Initial")]);
+    const other = await publishFiles(fixture, [htmlFile("index.html", "Never render this")], {name: "Unavailable"});
+    await publishFiles(fixture, [{
+      bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>'),
+      mediaType: "image/svg+xml", path: "photo.html",
+    }], {entry: "photo.html", name: "Photo"});
+    await publishFiles(fixture, [{
+      bytes: new Uint8Array(1_048_577), mediaType: "text/markdown", path: "large.md",
+    }], {entry: "large.md", name: "Large"});
+    const files: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.endsWith("/file")) files.push(url.pathname);
+    });
+    await page.route(`**/artifacts/${other.artifact.id}?*`, async (route) => {
+      await deny.promise;
+      await route.fulfill({status: 404, json: {error: {code: "ARTIFACT_NOT_FOUND", message: "Unavailable"}}});
+    });
+    await page.goto(workspace(first.links.review));
+    const viewer = page.frameLocator(".as-artifact-frame");
+    await expect(viewer.frameLocator("iframe").getByRole("heading")).toHaveText("Initial");
+    const file = page.waitForResponse(`**/versions/${other.version.id}/file?*`);
+    await page.getByRole("button", {name: /^Unavailable ·/u}).click();
+    expect((await file).status()).toBe(200);
+    await expect(viewer.locator("iframe")).toHaveCount(0);
+    deny.resolve();
+    await expect(page.getByText("Review target unavailable")).toBeVisible();
+    await expect(page.locator(".as-artifact-frame")).toHaveCount(0);
+    await page.getByRole("button", {name: /^Photo ·/u}).click();
+    await expect(page.getByRole("img", {name: /photo.html/u})).toBeVisible();
+    await page.getByRole("button", {name: /^Large ·/u}).click();
+    await expect(page.getByText(/Markdown preview supports files up to 1 MiB/u)).toBeVisible();
+    expect(files).toHaveLength(2);
+  } finally {
+    deny.resolve();
     await stopBrowserFixture(fixture);
   }
 });

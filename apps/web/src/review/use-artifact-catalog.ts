@@ -67,6 +67,7 @@ export function useArtifactCatalog(
     try {
       const page = await api.artifacts(projectId, cursor, catalogTagFilters, searchQuery, {
         comments: catalogCommentFilter,
+        includeEntry: true,
         sort: catalogSort,
       });
       if (requestGeneration !== catalogRequestGenerationRef.current) return "skipped";
@@ -171,7 +172,8 @@ export function useArtifactCatalog(
   }, [clearSearchAndFilters]);
   const replaceArtifact = (artifact: ArtifactDetails["artifact"]): void => {
     setItems((current) => current.map((item) => item.artifact.id === artifact.id
-      ? {...item, artifact}
+      ? {...item, artifact, entry: item.artifact.currentVersionId === artifact.currentVersionId
+        ? item.entry : undefined}
       : item));
   };
   const removeArtifact = (id: string): void => {

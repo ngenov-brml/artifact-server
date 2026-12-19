@@ -3,13 +3,14 @@ import {Tick02Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
 import {useCallback, useEffect, useState} from "react";
 
-import {api, type ArtifactAction, type Session, type Version} from "@/api/client";
+import {api, type ArtifactAction, type ListedEntry, type Session, type Version} from "@/api/client";
 import {actionLabel, formatTimestamp} from "@/lib/presentation";
 import {moveResultFocus} from "./review-shortcuts.tsx";
 import {InspectorSection} from "./inspector-section.tsx";
 import type {ReviewCommentSession} from "./use-review-comments.ts";
 
 export interface VersionListItem {
+  readonly entry?: ListedEntry | undefined;
   readonly version: Version;
   readonly links: {readonly review: string; readonly version: string};
 }

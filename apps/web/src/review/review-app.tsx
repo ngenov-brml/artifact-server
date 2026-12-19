@@ -67,6 +67,7 @@ import {
 } from "./review-comments.tsx";
 import {CompareVersions, useVersionComparison} from "./review-comparison.tsx";
 import {ReviewPreview} from "./review-preview.tsx";
+import {mediaTypeEssence, startDocumentRead} from "./review-document-source.ts";
 import {ReviewProjectPicker} from "./review-project-picker.tsx";
 import {
   isSettingsPath,
@@ -555,7 +556,14 @@ function ArtifactReview({
 
   // Include the exact target when opening an artifact. Switching versions of
   // an already open artifact only needs the separate version endpoint.
-  const readDetails = useEffectEvent((artifactId: string) => loadArtifact(projectId, artifactId, selectedVersionId));
+  const readDetails = useEffectEvent(async (artifactId: string) => {
+    const entry = selectedPath === null && selectedItem?.artifact.currentVersionId === selectedVersionId
+      ? selectedItem.entry : undefined;
+    const attach = startDocumentRead(projectId, artifactId, selectedVersionId, entry);
+    const loaded = await loadArtifact(projectId, artifactId, selectedVersionId);
+    attach?.(loaded.reviewVersion ?? loaded.current);
+    return loaded;
+  });
   useEffect(() => {
     setVersions([]);
     setHistoryError(null);
@@ -642,6 +650,16 @@ function ArtifactReview({
     session.capabilities.linkedArtifacts && details?.sourceBinding !== undefined,
   );
 
+  const readVersion = useEffectEvent(async (artifactId: string, versionId: string) => {
+    const entry = selectedPath === null
+      ? versions.find(({version}) => version.id === versionId && version.artifactId === artifactId)?.entry
+      : undefined;
+    const attach = startDocumentRead(projectId, artifactId, versionId, entry);
+    const loaded = await api.version(projectId, artifactId, versionId);
+    attach?.(loaded);
+    return loaded;
+  });
+
   useEffect(() => {
     if (
       details === null
@@ -662,11 +680,7 @@ function ArtifactReview({
     setSelectedVersion(null);
     void (async () => {
       try {
-        const loaded = await api.version(
-          projectId,
-          selectedArtifactId,
-          selectedVersionId,
-        );
+        const loaded = await readVersion(selectedArtifactId, selectedVersionId);
         if (current) setSelectedVersion(loaded);
       } catch (caught) {
         if (!current) return;
@@ -2191,14 +2205,11 @@ function reviewPreviewKind(
 ): "html" | "markdown" | "media" | "other" {
   if (version === null) return "other";
   const path = selectedPath ?? version.manifest.entryPath;
-  const mediaType = version.manifest.entries
-    .find((entry) => entry.path === path)
-    ?.mediaType.split(";", 1)[0]
-    ?.trim()
-    .toLowerCase();
+  const mediaType = mediaTypeEssence(version.manifest.entries
+    .find((entry) => entry.path === path)?.mediaType ?? "");
   if (mediaType === "text/html") return "html";
   if (mediaType === "text/markdown") return "markdown";
-  if (mediaType?.startsWith("image/") || mediaType?.startsWith("video/")) {
+  if (mediaType.startsWith("image/") || mediaType.startsWith("video/")) {
     return "media";
   }
   return "other";
