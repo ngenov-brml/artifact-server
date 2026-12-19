@@ -10,6 +10,44 @@ function workspace(link: string): string {
   return url.href;
 }
 
+function transferredFrameAssets() {
+  return performance.getEntriesByType("resource")
+    .filter((entry) => entry instanceof PerformanceResourceTiming && entry.transferSize > 0
+      && /\/assets\/review-frame-[^/]+\.(?:js|css)$/u.test(entry.name))
+    .map((entry) => entry.name.endsWith(".js") ? "script" : "stylesheet");
+}
+
+test("PRV-001-B MDV-004-B: a native image skips the viewer and the first document transfers each frame asset once", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  try {
+    const guide = await publishFiles(fixture, [
+      htmlFile("index.html", "Inlet"),
+      {
+        bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>'),
+        mediaType: "image/svg+xml", path: "map.svg",
+      },
+    ]);
+    const image = new URL(workspace(guide.links.review));
+    image.searchParams.set("path", "map.svg");
+    await page.goto(image.href);
+    await expect(page.getByRole("img", {name: /map.svg/u})).toBeVisible();
+    await expect(page.locator(".as-artifact-frame")).toHaveCount(0);
+    expect(await page.evaluate(transferredFrameAssets)).toEqual([]);
+    await page.getByRole("tab", {name: "Files"}).click();
+    await page.getByRole("list", {name: "Version files"}).getByRole("button", {name: /index.html/u}).click();
+    const viewer = page.frameLocator(".as-artifact-frame");
+    await expect(viewer.frameLocator("iframe").getByRole("heading")).toHaveText("Inlet");
+    // A cache hit in the child may still emit a Playwright request event.
+    // Count network transfers from the two documents instead.
+    const parent = await page.evaluate(transferredFrameAssets);
+    const child = await viewer.locator("body").evaluate(transferredFrameAssets);
+    expect([...parent, ...child].toSorted()).toEqual(["script", "stylesheet"]);
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
 test("CMT-015-B CMT-016-B: Focus loads pins but waits for the discussion before reading sends or presence", async ({browser}) => {
   const fixture = await startBrowserFixture(browser);
   const {page} = fixture;

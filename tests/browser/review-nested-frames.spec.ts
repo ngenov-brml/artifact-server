@@ -29,6 +29,7 @@ test.describe("Review nested frames", () => {
     const fixture = await startBrowserFixture(browser);
     const {page} = fixture;
     try {
+      await localLogin(fixture);
       const refused = refusedFrames(page);
       const published = await publishFiles(fixture, [
         textFile("index.html", `<!doctype html><html lang="en"><title>Mockups</title>
@@ -48,7 +49,6 @@ test.describe("Review nested frames", () => {
         textFile("pages/two.html", "<!doctype html><title>Two</title><h3>Mockup two</h3>"),
         textFile("images/one.svg", svg, "image/svg+xml"),
       ]);
-      await localLogin(fixture);
       await page.goto(
         `${fixture.server.baseUrl}/review?project=prj_default&artifact=${published.artifact.id}&version=${published.version.id}`,
       );
@@ -71,6 +71,9 @@ test.describe("Review nested frames", () => {
     const fixture = await startBrowserFixture(browser);
     const {page} = fixture;
     try {
+      // Signing in after publishing can open the same hostile document on
+      // the home route and count its CSP refusals a second time.
+      await localLogin(fixture);
       const refused = refusedFrames(page);
       const appUrl = fixture.server.baseUrl;
       const published = await publishFiles(fixture, [
@@ -98,7 +101,6 @@ test.describe("Review nested frames", () => {
               .catch(() => { document.getElementById("fetch").textContent = "fetch:blocked"; });
           </script></html>`),
       ]);
-      await localLogin(fixture);
       const reviewUrl =
         `${appUrl}/review?project=prj_default&artifact=${published.artifact.id}&version=${published.version.id}`;
       await page.goto(reviewUrl);

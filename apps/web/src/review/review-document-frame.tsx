@@ -104,6 +104,13 @@ export function ReviewDocumentFrame({
   const active = annotateModeActive && !suspended;
   const entryPath = previewDocument?.entryPath ?? null;
 
+  useLayoutEffect(() => {
+    // Moving the fragment consumes it once. The child still loads its own
+    // entry normally if the browser ignores these cross-document hints.
+    const assets = document.getElementById("review-frame-assets");
+    if (assets instanceof HTMLTemplateElement) document.head.append(assets.content);
+  }, []);
+
   const postToFrame = useCallback((message: HostMessage): void => {
     const frame = frameRef.current?.contentWindow;
     if (frame === null || frame === undefined) return;

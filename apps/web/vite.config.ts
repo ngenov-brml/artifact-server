@@ -54,6 +54,25 @@ export default defineConfig({
  */
 function documentRoutes(): Plugin {
   return {
+    transformIndexHtml(_html, {bundle, chunk}) {
+      if (bundle === undefined || chunk?.name !== "review") return [];
+      const frame = Object.values(bundle).find((entry) =>
+        entry.type === "chunk" && entry.isEntry && entry.name === "review-frame"
+      );
+      if (frame?.type !== "chunk") return [];
+      // An inert template lets Review start the frame's hashed resources
+      // together with its navigation, only for actual document previews.
+      const assets = [frame.fileName, ...(frame.viteMetadata?.importedCss ?? [])];
+      return [{
+        tag: "template",
+        injectTo: "head",
+        attrs: {id: "review-frame-assets"},
+        children: assets.map((file) => ({
+          tag: "link",
+          attrs: {crossorigin: "anonymous", href: `/${file}`, rel: "prefetch"},
+        })),
+      }];
+    },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
         const url = request.url ?? "";
