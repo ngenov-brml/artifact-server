@@ -109,7 +109,7 @@ export function MarkdownPreview({
               },
             )
             : Promise.resolve(cached),
-          versionLeaseBase(projectId, artifactId, version.version.id),
+          versionLeaseBase(projectId, artifactId, version),
         ]);
         const {renderMarkdownDocument} = await renderer;
         const html = await renderMarkdownDocument(text, {

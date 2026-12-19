@@ -196,7 +196,7 @@ function HtmlPreview({
             version.version.id,
             entry.path,
           ),
-          versionLeaseBase(projectId, artifactId, version.version.id),
+          versionLeaseBase(projectId, artifactId, version),
         ]);
         if (current) {
           setPreviewDocument({
@@ -219,15 +219,7 @@ function HtmlPreview({
     };
   }, [artifactId, attempt, entry.path, projectId, version.version.id]);
 
-  if (loading) {
-    return (
-      <PreviewState
-        description={`Reading ${entry.path} from the selected version.`}
-        title="Loading preview"
-      />
-    );
-  }
-  if (error !== null || previewDocument === null) {
+  if (error !== null || (!loading && previewDocument === null)) {
     return (
       <TerminalPreviewState
         actions={actions}
@@ -244,12 +236,21 @@ function HtmlPreview({
       />
     );
   }
+  // Mount the review frame immediately so its code boots while HTML loads.
   return (
-    <ReviewDocumentFrame
-      bindings={bindings}
-      previewDocument={previewDocument}
-      title={`${version.version.artifactId} version ${version.version.number}`}
-    />
+    <>
+      <ReviewDocumentFrame
+        bindings={bindings}
+        previewDocument={loading ? null : previewDocument}
+        title={`${version.version.artifactId} version ${version.version.number}`}
+      />
+      {loading ? (
+        <PreviewState
+          description={`Reading ${entry.path} from the selected version.`}
+          title="Loading preview"
+        />
+      ) : null}
+    </>
   );
 }
 

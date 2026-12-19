@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLinkIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 
-import { api } from "@/api/client";
+import { api, type ArtifactVersion } from "@/api/client";
 import {formatBytes} from "@/lib/presentation";
 import {
   frameMessageSchema,
@@ -59,14 +59,21 @@ export interface ReviewFrameBindings {
   readonly selectedThreadId: string | null;
 }
 
-/** Mint a lease for exactly this version and return its content base. */
+/**
+ * Return the content base for one exact version. A one-file version has no
+ * sub-resources to lease, so it skips the preview-lease database write and
+ * uses its own content origin directly.
+ */
 export async function versionLeaseBase(
   projectId: string,
   artifactId: string,
-  versionId: string,
+  version: ArtifactVersion,
 ): Promise<string> {
-  const lease = await api.previewLease(projectId, artifactId, versionId);
-  if (lease.versionId !== versionId) {
+  if (version.manifest.entries.length === 1) {
+    return version.links.version;
+  }
+  const lease = await api.previewLease(projectId, artifactId, version.version.id);
+  if (lease.versionId !== version.version.id) {
     throw new Error("The preview lease resolved a different version.");
   }
   return lease.baseUrl;
