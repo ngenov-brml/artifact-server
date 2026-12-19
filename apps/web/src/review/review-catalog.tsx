@@ -4,10 +4,11 @@ import {
   Search01Icon, SecurityLockIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
-import {useLayoutEffect, useRef} from "react";
+import {useContext, useLayoutEffect, useRef, useState} from "react";
 
 import type {ArtifactDetails} from "@/api/client";
 import {accessSettingLabel, formatTimestamp} from "@/lib/presentation";
+import {moveResultFocus, SingleKeyShortcuts} from "./review-shortcuts.tsx";
 import type {ArtifactCatalog} from "./use-artifact-catalog.ts";
 
 const catalogDate = new Intl.DateTimeFormat(undefined, {day: "numeric", month: "short"});
@@ -25,11 +26,34 @@ export function CatalogBrowser({
   const {items, query, searchInput, setQuery, constrained, loading, nextCursor, error, scrollTop} = catalog;
   const pinned = !constrained && details !== null && !items.some(({artifact}) => artifact.id === details.artifact.id);
   const list = useRef<HTMLDivElement>(null);
+  const singleKeys = useContext(SingleKeyShortcuts);
+  const previousSelection = useRef(selectedArtifactId);
+  const [jump, setJump] = useState<"focus" | "open" | null>(null);
   const nextFocus = useRef<number | null>(null);
   const pagination = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (list.current !== null) list.current.scrollTop = scrollTop.current;
   }, [scrollTop]);
+  useLayoutEffect(() => {
+    if (previousSelection.current === selectedArtifactId) return;
+    previousSelection.current = selectedArtifactId;
+    const selected = list.current?.querySelector<HTMLButtonElement>('[data-result][aria-current="true"]');
+    if (list.current?.contains(document.activeElement)) selected?.focus({preventScroll: true});
+    selected?.scrollIntoView({block: "nearest"});
+  }, [selectedArtifactId]);
+  useLayoutEffect(() => {
+    if (jump === null || loading) return;
+    setJump(null);
+    if (error !== null || document.activeElement !== searchInput.current) return;
+    const first = items[0]?.artifact;
+    if (first === undefined) return;
+    if (jump === "focus") {
+      list.current?.querySelector<HTMLButtonElement>("[data-result]")?.focus();
+    } else {
+      onSelect(first.id, first.currentVersionId);
+      onReveal();
+    }
+  }, [error, items, jump, loading, onReveal, onSelect, searchInput]);
   useLayoutEffect(() => {
     if (loading || nextFocus.current === null) return;
     const first = nextFocus.current;
@@ -56,13 +80,34 @@ export function CatalogBrowser({
           <div className="as-search">
             <HugeiconsIcon aria-hidden="true" icon={Search01Icon} strokeWidth={1.8} />
             <input
+              aria-description="Press Enter to open the first match or use the arrow keys to move through results."
+              aria-keyshortcuts={singleKeys ? "/ Control+K Meta+K" : "Control+K Meta+K"}
               aria-label="Search artifacts"
-              onChange={(event) => setQuery(event.currentTarget.value)}
+              onBlur={() => setJump(null)}
+              onChange={(event) => {
+                setJump(null);
+                setQuery(event.currentTarget.value);
+              }}
               onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.nativeEvent.isComposing || query === "") return;
-                event.stopPropagation();
+                if (event.nativeEvent.isComposing || event.altKey || event.shiftKey) return;
+                if (event.key.toLowerCase() === "k" && event.ctrlKey !== event.metaKey) {
+                  event.preventDefault();
+                  event.currentTarget.select();
+                  return;
+                }
+                if (event.metaKey || event.ctrlKey) return;
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setJump(null);
+                  if (query === "") onReveal();
+                  else setQuery("");
+                  return;
+                }
+                if (event.key !== "Enter" && event.key !== "ArrowDown") return;
                 event.preventDefault();
-                setQuery("");
+                catalog.flushSearch();
+                setJump(event.key === "Enter" ? "open" : "focus");
               }}
               placeholder="Search artifacts…"
               ref={searchInput}
@@ -85,6 +130,7 @@ export function CatalogBrowser({
       <div className="as-catalog-results">
         <div
           className="as-catalog__list"
+          onKeyDown={(event) => moveResultFocus(event, "[data-result]", searchInput.current)}
           onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop; }}
           ref={list}
         >

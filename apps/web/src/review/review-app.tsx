@@ -1086,7 +1086,14 @@ function ArtifactReview({
         if (focusMode) exitFocusMode();
         if (overlay === "inspector") setInspectorOpen(false);
         setCatalogOpen(true);
-        window.requestAnimationFrame(() => catalog.searchInput.current?.focus());
+        window.requestAnimationFrame(() => {
+          const input = catalog.searchInput.current;
+          input?.focus();
+          input?.select();
+        });
+        break;
+      case "mode":
+        if (canToggleMode && !annotationPaused) changeHtmlAnnotateMode((active) => !active);
         break;
       case "comment":
         if (!canComment || selectedVersion === null) break;
@@ -1122,6 +1129,7 @@ function ArtifactReview({
       <IconButton
         active={!htmlAnnotateModeActive || annotationPaused}
         disabled={annotationPaused}
+        keyShortcuts={htmlAnnotateModeActive && !annotationPaused ? "A Escape" : undefined}
         label="Interact mode"
         onClick={() => changeHtmlAnnotateMode(false)}
         title={annotationPaused ? markdownSourceAnnotationLabel : "Use links and controls on the page (Esc)"}
@@ -1132,9 +1140,10 @@ function ArtifactReview({
       <IconButton
         active={htmlAnnotateModeActive && !annotationPaused}
         disabled={annotationPaused}
+        keyShortcuts={!htmlAnnotateModeActive && !annotationPaused ? "A" : undefined}
         label="Annotate mode"
         onClick={() => changeHtmlAnnotateMode(true)}
-        title={annotationPaused ? markdownSourceAnnotationLabel : "Click an element or select text to comment"}
+        title={annotationPaused ? markdownSourceAnnotationLabel : "Click to comment, or select text to copy or comment"}
       >
         <HugeiconsIcon aria-hidden="true" icon={Edit02Icon} strokeWidth={1.8} />
         <span>Annotate</span>
@@ -1453,6 +1462,7 @@ function ArtifactReview({
                   {pageMode}
                   {canToggleMode ? (
                     <button
+                      aria-keyshortcuts={shortcuts.enabled && !annotationPaused ? "A" : undefined}
                       aria-label={htmlAnnotateModeActive ? "Annotate mode" : "Interact mode"}
                       aria-pressed={htmlAnnotateModeActive && !annotationPaused}
                       className="as-button as-focus-controls__button as-focus-controls__mode"
@@ -1462,8 +1472,8 @@ function ArtifactReview({
                       title={annotationPaused
                         ? markdownSourceAnnotationLabel
                         : htmlAnnotateModeActive
-                        ? "Annotate mode: click an element or select text to comment. Press Escape to interact."
-                        : "Interact mode: links and controls work normally. Select text or turn annotation mode back on to comment."}
+                        ? "Click to comment, or select text to copy or comment. Press Escape to interact."
+                        : "Use links and controls. Select text to copy or comment."}
                       type="button"
                     >
                       <HugeiconsIcon aria-hidden="true" icon={htmlAnnotateModeActive ? Edit02Icon : Cursor01Icon} strokeWidth={1.8} />
@@ -2068,7 +2078,7 @@ function IconButton({
   readonly active?: boolean;
   readonly children: React.ReactNode;
   readonly disabled?: boolean;
-  readonly keyShortcuts?: string;
+  readonly keyShortcuts?: string | undefined;
   readonly label: string;
   readonly onClick: () => void;
   readonly opens?: "catalog" | "inspector";

@@ -4,6 +4,7 @@ import {useRef, useState} from "react";
 
 import {api, type ArtifactVersion} from "@/api/client";
 import {formatBytes} from "@/lib/presentation";
+import {moveResultFocus} from "./review-shortcuts.tsx";
 
 interface ReviewDownload {
   readonly href: string;
@@ -119,10 +120,15 @@ export function FilesInspector({
         <label className="as-files__search">
           <HugeiconsIcon aria-hidden="true" icon={Search01Icon} size={16} strokeWidth={1.8} />
           <input
+            aria-description="Press Enter to open the first matching file or use the arrow keys to move through results."
             aria-label="Search file paths"
             onChange={(event) => setSearch(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
+              if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+              if (event.key === "Enter" && visible[0] !== undefined) {
+                event.preventDefault();
+                onSelect(visible[0].path);
+              }
               if (event.key === "Escape" && search !== "") {
                 event.preventDefault();
                 event.stopPropagation();
@@ -147,22 +153,18 @@ export function FilesInspector({
         {query ? <button className="as-button" onClick={clear} type="button">Clear search</button> : null}
       </div>
       {visible.length === 0 ? <p className="as-files__empty">No paths match this search.</p> : null}
-      <ol aria-label="Version files" className="as-file-list" ref={list}>
+      <ol
+        aria-label="Version files"
+        className="as-file-list"
+        onKeyDown={(event) => moveResultFocus(event, "button", searchField.current)}
+        ref={list}
+      >
         {visible.map((entry) => (
           <li key={entry.path}>
             <button
               aria-current={selectedPath === entry.path ? "true" : undefined}
               data-selected={selectedPath === entry.path}
               onClick={() => onSelect(entry.path)}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-                event.preventDefault();
-                event.stopPropagation();
-                const buttons = Array.from(list.current?.querySelectorAll("button") ?? []);
-                const index = buttons.indexOf(event.currentTarget);
-                if (event.key === "ArrowUp" && index === 0) searchField.current?.focus();
-                else buttons[Math.max(0, Math.min(buttons.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
-              }}
               type="button"
             >
               <HugeiconsIcon aria-hidden="true" icon={File01Icon} size={16} strokeWidth={1.6} />

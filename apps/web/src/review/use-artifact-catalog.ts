@@ -1,4 +1,4 @@
-import {useCallback, useDeferredValue, useEffect, useRef, useState, type Dispatch, type SetStateAction} from "react";
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction} from "react";
 
 import {api, type ArtifactDetails, type ArtifactPage} from "@/api/client";
 
@@ -7,6 +7,7 @@ type CatalogCommentFilter = "all" | "with" | "without";
 type CatalogRefreshState = "complete" | "idle" | "loading";
 type CatalogSort = "comments" | "newest";
 const catalogRefreshConfirmationMilliseconds = 1_600;
+const searchDelayMilliseconds = 120;
 
 interface CatalogFailure {
   readonly error: Error;
@@ -23,7 +24,8 @@ export function useArtifactCatalog(
   const [items, setItems] = useState<ArtifactPage["artifacts"]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const searchQuery = useDeferredValue(query.trim());
+  const searchQuery = query.trim();
+  const searchTimer = useRef<number | null>(null);
   const [catalogCommentFilter, setCatalogCommentFilter] = useState<CatalogCommentFilter>("all");
   const [catalogTagFilters, setCatalogTagFilters] = useState<readonly string[]>([]);
   const [catalogKnownTags, setCatalogKnownTags] = useState<readonly string[]>([]);
@@ -124,20 +126,35 @@ export function useArtifactCatalog(
     }, catalogRefreshConfirmationMilliseconds);
   }, [listLoading, loadArtifacts]);
 
-  useEffect(() => {
+  const flushSearch = useCallback(() => {
+    if (searchTimer.current === null) return;
+    window.clearTimeout(searchTimer.current);
+    searchTimer.current = null;
+    void loadArtifacts(null);
+  }, [loadArtifacts]);
+
+  useLayoutEffect(() => {
     setCatalogRefreshState("idle");
+    setListLoading(true);
+    setListError(null);
     setItems([]);
     setNextCursor(null);
     scrollTop.current = 0;
-    void loadArtifacts(null);
+    // Coalesce typing into one project query. Explicit jumps flush immediately.
+    if (searchQuery === "") void loadArtifacts(null);
+    else searchTimer.current = window.setTimeout(flushSearch, searchDelayMilliseconds);
     return () => {
       catalogRequestGenerationRef.current += 1;
+      if (searchTimer.current !== null) {
+        window.clearTimeout(searchTimer.current);
+        searchTimer.current = null;
+      }
       if (catalogRefreshTimerRef.current !== null) {
         clearTimeout(catalogRefreshTimerRef.current);
         catalogRefreshTimerRef.current = null;
       }
     };
-  }, [loadArtifacts]);
+  }, [flushSearch, loadArtifacts, searchQuery]);
 
   const clearFilters = useCallback((): void => {
     setCatalogCommentFilter("all");
@@ -168,6 +185,7 @@ export function useArtifactCatalog(
     commentFilter: catalogCommentFilter,
     constrained,
     error: listError,
+    flushSearch,
     incrementCommentTotal,
     items,
     knownTags: catalogKnownTags,

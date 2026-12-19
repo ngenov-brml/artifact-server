@@ -1,20 +1,38 @@
 import {Dialog} from "@base-ui/react/dialog";
 import {Cancel01Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
-import {createContext, useEffectEvent, useLayoutEffect, useRef, useState} from "react";
+import {createContext, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent} from "react";
 
 const storageKey = "artifact-review-single-key-shortcuts";
 
 export const SingleKeyShortcuts = createContext(true);
 
-function reviewShortcutBlocked(event: KeyboardEvent): boolean {
+/** Move focus within a result list. Enter remains the native button action. */
+export function moveResultFocus(
+  event: ReactKeyboardEvent<HTMLElement>,
+  selector: string,
+  search: HTMLInputElement | null = null,
+): void {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown" && event.key !== "Home" && event.key !== "End") return;
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey
+    || event.metaKey || event.shiftKey) return;
+  const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(selector));
+  const index = rows.findIndex((row) => row === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  if (event.key === "ArrowUp" && index === 0) search?.focus();
+  else if (event.key === "Home") rows.at(0)?.focus();
+  else if (event.key === "End") rows.at(-1)?.focus();
+  else rows[index + (event.key === "ArrowUp" ? -1 : 1)]?.focus();
+}
+
+function reviewShortcutBlocked(event: KeyboardEvent, searchChord: boolean): boolean {
   if (
     event.defaultPrevented
     || event.isComposing
     || event.key === "Process"
     || event.altKey
-    || event.ctrlKey
-    || event.metaKey
+    || (!searchChord && (event.ctrlKey || event.metaKey))
     || (event.shiftKey && event.key !== "?")
   ) {
     return true;
@@ -50,10 +68,11 @@ function reviewShortcutBlocked(event: KeyboardEvent): boolean {
   ].join(", ")) !== null;
 }
 
-type Command = "catalog" | "close" | "comment" | "focus" | "inspector" | "next" | "previous" | "search";
+type Command = "catalog" | "close" | "comment" | "focus" | "inspector" | "mode" | "next" | "previous" | "search";
 
 const commands = new Map<string, Command>([
   ["/", "search"], ["[", "catalog"], ["]", "inspector"], ["c", "comment"], ["f", "focus"],
+  ["a", "mode"],
   ["j", "next"], ["arrowdown", "next"], ["k", "previous"], ["arrowup", "previous"],
 ]);
 
@@ -73,8 +92,14 @@ export function useReviewShortcuts(onCommand: (command: Command) => void) {
     setOpen(true);
   };
   const handle = useEffectEvent((event: KeyboardEvent) => {
-    if (open || reviewShortcutBlocked(event)) return;
     const key = event.key.toLowerCase();
+    const searchChord = key === "k" && event.ctrlKey !== event.metaKey;
+    if (open || reviewShortcutBlocked(event, searchChord)) return;
+    if (searchChord) {
+      event.preventDefault();
+      if (!event.repeat) onCommand("search");
+      return;
+    }
     if (key === "escape") {
       onCommand("close");
       return;
@@ -144,6 +169,7 @@ export function ReviewKeyboardShortcuts({
               <div><dt>Artifact catalog</dt><dd><kbd>[</kbd></dd></div>
               <div><dt>Inspector or comments</dt><dd><kbd>]</kbd></dd></div>
               <div><dt>Add a comment</dt><dd><kbd>C</kbd></dd></div>
+              <div><dt>Switch Annotate and Interact</dt><dd><kbd>A</kbd></dd></div>
               <div><dt>Full screen</dt><dd><kbd>F</kbd></dd></div>
               <div><dt>Keyboard shortcuts</dt><dd><kbd>?</kbd></dd></div>
             </dl>
@@ -151,6 +177,9 @@ export function ReviewKeyboardShortcuts({
           <section aria-labelledby="review-shortcuts-always">
             <h3 id="review-shortcuts-always">Always available</h3>
             <dl>
+              <div><dt>Search artifacts</dt><dd><kbd>{apple ? "⌘" : "Ctrl"}</kbd><span>+</span><kbd>K</kbd></dd></div>
+              <div><dt>Open first search result</dt><dd><kbd>Enter</kbd></dd></div>
+              <div><dt>Comment on selected text</dt><dd><kbd>Enter</kbd></dd></div>
               <div><dt>Back or close current layer</dt><dd><kbd>Esc</kbd></dd></div>
               <div><dt>Reset focused panel width</dt><dd><kbd>Shift</kbd><span>+</span><kbd>Enter</kbd></dd></div>
               <div><dt>Reveal hidden viewer controls</dt><dd><kbd>{apple ? "⌘" : "Ctrl"}</kbd><span>+</span><kbd>\</kbd></dd></div>

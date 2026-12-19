@@ -5,6 +5,7 @@ import {useCallback, useEffect, useState} from "react";
 
 import {api, type ArtifactAction, type Session, type Version} from "@/api/client";
 import {actionLabel, formatTimestamp} from "@/lib/presentation";
+import {moveResultFocus} from "./review-shortcuts.tsx";
 import {InspectorSection} from "./inspector-section.tsx";
 import type {ReviewCommentSession} from "./use-review-comments.ts";
 
@@ -33,7 +34,10 @@ export function VersionsInspector({
 }) {
   return (
     <InspectorSection count={versions.length} title="Saved versions">
-      <ol className="as-version-list">
+      <ol
+        className="as-version-list"
+        onKeyDown={(event) => moveResultFocus(event, ".as-version-list__select")}
+      >
         {versions.map(({version}) => (
           <li key={version.id}>
             <div className="as-version-list__row">

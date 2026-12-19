@@ -119,13 +119,16 @@ test("PRV-004-B PRV-004-F: keyboard file search distinguishes 500 nested paths a
     await search.fill("areas/497/");
     await expect(results.getByRole("button")).toHaveCount(1);
     await expect(selected).toContainText("birds/index.html");
+    await search.press("Enter");
+    await expect(selected).toContainText("areas/497/map.html");
+    await expect(document.getByRole("heading", {name: "Zone 497"})).toBeVisible();
     await search.fill("absent");
     await expect(page.getByText("No paths match this search.")).toBeVisible();
     await page.getByRole("button", {name: "Clear search"}).click();
     await expect(search).toBeFocused();
     await expect(results.getByRole("button")).toHaveCount(500);
-    await expect(results.getByRole("button", {name: /birds\/index.html/u})).toHaveAttribute("aria-current", "true");
-    expect(new URL(page.url()).searchParams.get("path")).toBe("birds/index.html");
+    await expect(results.getByRole("button", {name: /areas\/497\/map.html/u})).toHaveAttribute("aria-current", "true");
+    expect(new URL(page.url()).searchParams.get("path")).toBe("areas/497/map.html");
   } finally {
     await stopBrowserFixture(fixture);
   }

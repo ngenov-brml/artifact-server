@@ -3,6 +3,7 @@ import {expect, test, type Page} from "@playwright/test";
 import {publishNew} from "../support/publishing.js";
 import {startBrowserFixture, stopBrowserFixture} from "./browser-fixture.js";
 import {createThreadOverApi} from "./comment-api.js";
+import {htmlFile, publishFiles} from "./review-files-fixture.js";
 
 const pageHtml = `<!doctype html><html lang="en"><title>Inlet</title>
   <style>body{margin:36px}h1{font:24px/1.3 sans-serif}</style>
@@ -44,13 +45,17 @@ test("CMT-015-B CMT-015-F: shortcut preferences persist, fields keep their keys 
     await page.reload();
     await expect(documentIn(page).getByText("North shore")).toBeVisible();
     await preview.focus();
-    const keys = "jkfc[]/?";
+    const keys = "jkfca[]/?";
     await page.keyboard.type(keys);
     await expect(help).toHaveCount(0);
     await expect(page.getByRole("button", {name: "Add a comment"})).not.toHaveAttribute("aria-keyshortcuts", "C");
     await expect(page.getByRole("tab", {name: "History"})).toBeVisible();
     await expect(preview).toBeFocused();
     await expect(page).toHaveURL(url);
+    await preview.press("ControlOrMeta+k");
+    await expect(search).toBeFocused();
+    await search.press("Escape");
+    await expect(preview).toBeFocused();
     const open = page.getByRole("button", {name: "Keyboard shortcuts"});
     await open.click();
     await expect(toggle).not.toBeChecked();
@@ -85,6 +90,87 @@ test("CMT-015-B CMT-015-F: shortcut preferences persist, fields keep their keys 
     await expect(help).toHaveCount(0);
     await expect(page.getByRole("button", {name: "Interact mode"})).toHaveAttribute("aria-pressed", "true");
   } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("CMT-015-B CMT-015-F ART-009-B: keyboard jumps follow the latest search and arrows stay in their list", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  const release = Promise.withResolvers<void>();
+  try {
+    await publishFiles(fixture, [htmlFile("index.html", "Old report")], {name: "Older report"});
+    const draft = await publishFiles(fixture, [htmlFile("index.html", "Draft")], {name: "Decision"});
+    const decision = await publishFiles(fixture, [htmlFile("index.html", "Approved")], {previous: draft});
+    const guide = await publishFiles(fixture, [htmlFile("index.html", "Survey")], {name: "Guide"});
+    await page.goto(regular(guide.links.review));
+    const preview = page.locator(".as-preview-panel");
+    const search = page.getByRole("searchbox", {name: "Search artifacts"});
+    const rail = page.getByRole("complementary", {name: "Artifact catalog"});
+    const heading = documentIn(page).getByRole("heading");
+    await expect(heading).toHaveText("Survey");
+    await preview.press("a");
+    await expect(page.getByRole("button", {name: "Interact mode"})).toHaveAttribute("aria-pressed", "true");
+    await preview.press("a");
+    await expect(page.getByRole("button", {name: "Annotate mode"})).toHaveAttribute("aria-pressed", "true");
+    await preview.press("f");
+    await expect(search).toBeHidden();
+    await page.keyboard.press("Meta+k");
+    await expect(search).toBeFocused();
+
+    const queries: string[] = [];
+    await page.route("**/api/v1/artifacts?*", async (route) => {
+      const query = new URL(route.request().url()).searchParams.get("search");
+      if (query !== null) queries.push(query);
+      if (query === "Older") await release.promise;
+      await route.continue();
+    });
+    const late = page.waitForResponse((response) => new URL(response.url()).searchParams.get("search") === "Older");
+    await search.fill("Older");
+    await search.press("Enter");
+    await expect.poll(() => queries).toEqual(["Older"]);
+    await expect(heading).toHaveText("Survey");
+    await search.fill("Decision");
+    await search.press("Enter");
+    await expect(heading).toHaveText("Approved");
+    await expect(preview).toBeFocused();
+    release.resolve();
+    await (await late).finished();
+    await preview.press("Control+k");
+    await expect(search).toBeFocused();
+    expect(await search.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 8]);
+    await search.press("ArrowDown");
+    const match = rail.getByRole("button", {name: /Decision.*2 versions/u});
+    await expect(match).toBeFocused();
+    await match.press("ArrowUp");
+    await expect(search).toBeFocused();
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
+    await search.press("ArrowDown");
+    const newest = rail.getByRole("button", {name: /Guide.*1 version/u});
+    await expect(newest).toBeFocused();
+    await newest.press("End");
+    await expect(rail.getByRole("button", {name: /Older report/u})).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(newest).toBeFocused();
+    await expect(heading).toHaveText("Approved");
+    await page.keyboard.press("k");
+    await expect(heading).toHaveText("Survey");
+    await page.keyboard.press("j");
+    await expect(heading).toHaveText("Approved");
+    await expect(match).toBeFocused();
+    expect(queries).toEqual(["Older", "Decision"]);
+
+    await page.getByRole("tab", {name: "History"}).click();
+    const previous = page.getByRole("button", {name: /^Version 1/u});
+    await page.getByRole("button", {name: /^Version 2/u}).press("ArrowDown");
+    await expect(previous).toBeFocused();
+    expect(new URL(page.url()).searchParams.get("version")).toBe(decision.version.id);
+    await previous.press("Enter");
+    await expect(heading).toHaveText("Draft");
+    expect(new URL(page.url()).searchParams.get("version")).toBe(draft.version.id);
+  } finally {
+    release.resolve();
     await stopBrowserFixture(fixture);
   }
 });
