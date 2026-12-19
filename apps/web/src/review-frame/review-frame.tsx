@@ -287,7 +287,7 @@ export function ReviewFrame(): React.ReactNode {
       hideControls
       inputMethod="pinpoint"
       key={session.documentId}
-      mode="comment"
+      mode="selection"
       onDraftChange={handleDraft}
       onAnnotateModeExit={session.supportsAnnotateMode
         ? () => requestAnnotateMode(false)

@@ -544,3 +544,73 @@ test("CMT-003-B CMT-003-F: margin pins sit near a centered column, leave neighbo
     await stopBrowserFixture(fixture);
   }
 });
+
+test("CMT-003-B DRF-001-B PRV-006-B: dragging preserves native copy and opens a comment only on request", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  try {
+    const {body} = await publishNew(fixture.server, fixture.installation, {
+      accessSetting: "account_required", idempotencyKey: "review-selection-native-copy",
+      content: `<!doctype html><style>body{margin:8px;font:20px monospace}p{margin:0 0 90px}</style>
+        <p><span>First</span> heading</p><p><span>Second</span> paragraph</p>`,
+    });
+    await localLogin(fixture);
+    const url = new URL(body.links.review);
+    url.searchParams.delete("view");
+    await page.goto(url.href);
+    await page.getByRole("button", {name: "Close inspector"}).click();
+    const viewer = page.frameLocator(".as-artifact-frame");
+    const content = viewer.frameLocator("iframe");
+    const field = page.getByRole("textbox", {name: "Comment on selection"});
+    const copy = viewer.getByRole("button", {name: "Copy", exact: true});
+    const comment = viewer.getByRole("button", {name: "Comment", exact: true});
+    const drag = async (text: string): Promise<void> => {
+      const span = content.locator("p > span").filter({hasText: text});
+      const box = await span.boundingBox();
+      if (box === null) throw new Error("Missing selection target.");
+      await page.mouse.move(box.x + 1, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, {steps: 6});
+      await page.mouse.up();
+      await expect(copy).toBeInViewport({ratio: 1});
+      await expect(comment).toBeInViewport({ratio: 1});
+      expect(await span.evaluate((node) => node.ownerDocument.getSelection()?.toString())).toBe(text);
+    };
+    await content.locator("body").evaluate((bodyElement) => {
+      // Observe the native copy event without writing to the system clipboard.
+      document.addEventListener("copy", (event) => {
+        event.preventDefault();
+        bodyElement.dataset["copied"] = document.getSelection()?.toString() ?? "";
+      });
+    });
+    await drag("First");
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect(content.locator("body")).toHaveAttribute("data-copied", "First");
+    await expect(page.getByRole("button", {name: "Open inspector"})).toBeVisible();
+    await expect(field).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(copy).toHaveCount(0);
+    await expect(page.getByRole("button", {name: "Annotate mode"})).toHaveAttribute("aria-pressed", "true");
+
+    await drag("Second");
+    await page.keyboard.press("Enter");
+    await expect(field).toBeFocused();
+    await field.fill("Only on the second word");
+    await drag("First");
+    await expect(field).toHaveCount(0);
+    await comment.click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("");
+    await field.press("Escape");
+    await drag("Second");
+    await comment.click();
+    await expect(field).toHaveValue("Only on the second word");
+    await page.getByRole("button", {name: "Post comment"}).click();
+    await expect(page.getByRole("article").filter({hasText: "Only on the second word"})).toBeVisible();
+    const threads = await listThreadsOverApi(fixture, body.artifact.id);
+    expect(threads).toHaveLength(1);
+    expect(threads[0]?.anchor).toMatchObject({originalText: "Second"});
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});

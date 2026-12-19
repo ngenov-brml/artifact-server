@@ -1,3 +1,68 @@
+diff --git a/components/AnnotationToolbar.tsx b/components/AnnotationToolbar.tsx
+--- a/components/AnnotationToolbar.tsx
++++ b/components/AnnotationToolbar.tsx
+@@ -85,8 +85,10 @@
+     }
+   };
+
+-  // Update position on scroll/resize
+-  useEffect(() => {
++  // The first layout mounts the toolbar. Measure it before paint so even
++  // selections against a viewport edge keep every action reachable.
++  const mounted = position !== null;
++  React.useLayoutEffect(() => {
+     const updatePosition = () => {
+       const rect = element.getBoundingClientRect();
+
+@@ -96,9 +98,13 @@
+       }
+
+       if (positionMode === 'center-above') {
++        const gap = 8;
++        const height = toolbarRef.current?.offsetHeight ?? 0;
++        const half = (toolbarRef.current?.offsetWidth ?? 0) / 2;
++        const above = rect.top - height - gap;
+         setPosition({
+-          top: rect.top - 48,
+-          left: rect.left + rect.width / 2,
++          top: above >= gap ? above : Math.max(gap, Math.min(rect.bottom + gap, window.innerHeight - height - gap)),
++          left: Math.max(half + gap, Math.min(rect.left + rect.width / 2, window.innerWidth - half - gap)),
+         });
+       } else {
+         setPosition({
+@@ -116,10 +122,11 @@
+       window.removeEventListener("scroll", updatePosition, true);
+       window.removeEventListener("resize", updatePosition);
+     };
+-  }, [element, positionMode, closeOnScrollOut, onClose]);
++  }, [element, positionMode, closeOnScrollOut, onClose, mounted]);
+
+   // Type-to-comment + Alt+N / bare digit quick label shortcuts
+   useEffect(() => {
++    if (commentOnly) return;
+     const handleKeyDown = (e: KeyboardEvent) => {
+       if (e.defaultPrevented || e.isComposing) return;
+       if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+@@ -160,7 +167,7 @@
+       window.removeEventListener("keydown", handleKeyDown);
+       releaseCapture();
+     };
+-  }, [onClose, onRequestComment, onQuickLabel, quickLabels, showQuickLabels]);
++  }, [commentOnly, onClose, onRequestComment, onQuickLabel, quickLabels, showQuickLabels]);
+
+   useDismissOnOutsideAndEscape({
+     enabled: !showQuickLabels,
+@@ -327,7 +334,9 @@
+     data-pn-touch-target="true"
+     data-pn-touch-target-icon="true"
+     onClick={onClick}
+-    title={label}
++    aria-label={label}
++    aria-keyshortcuts={label === "Comment" ? "Enter" : undefined}
++    title={label === "Comment" ? "Comment (Enter)" : label}
+     className={`p-1.5 rounded-md transition-colors ${className}`}
+   >
+     {icon}
 diff --git a/components/html-viewer/HtmlViewer.tsx b/components/html-viewer/HtmlViewer.tsx
 --- a/components/html-viewer/HtmlViewer.tsx
 +++ b/components/html-viewer/HtmlViewer.tsx
@@ -620,6 +685,27 @@ diff --git a/components/html-viewer/bridge-script.ts b/components/html-viewer/br
      if (!annotateModeActive) {
        // Interact mode: Esc belongs to the page — except an open drag-comment
        // draft (drag-selection stays live in Interact) still closes first.
+@@ -4283,15 +4477,12 @@
+     updateVimUi();
+   }, true);
+
+-  // --- Type-to-comment ---
+-  // While a selection is pending, focus is inside this iframe, so the parent's
+-  // toolbar keydown listener never sees the keystroke. Forward a single printable
+-  // char to the parent so it can open a comment pre-filled with it.
++  // Keep selection and native copy in the document. Enter explicitly asks
++  // the host for a comment without forwarding typed text from the sandbox.
+   document.addEventListener('keydown', function(e) {
+-    if (!pendingSelection) return;
+-    if (isVimEditableTarget(e.target)) return;
+-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+-    if (!e.key || e.key.length !== 1) return; // single printable char only
++    if (!pendingSelection || !pendingRange || e.key !== 'Enter') return;
++    if (e.defaultPrevented || e.repeat || e.isComposing || isVimEditableTarget(e.target)) return;
++    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+     e.preventDefault();
+     postToParent({ type: PREFIX + 'keytype', key: e.key });
+     // Hand keyboard focus back to the parent window so the comment textarea can
 diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewer/useHtmlAnnotation.ts
 --- a/components/html-viewer/useHtmlAnnotation.ts
 +++ b/components/html-viewer/useHtmlAnnotation.ts
@@ -720,7 +806,15 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
    const draftTargetsRef = useRef<HtmlDraftTarget[]>(draftTargets);
    draftTargetsRef.current = draftTargets;
    const onBridgePointerRef = useRef(onBridgePointer);
-@@ -526,6 +556,7 @@
+@@ -495,6 +525,7 @@
+       anchorRef.current = null;
+       const anchor = getOrCreateAnchor();
+       anchor.style.top = `${iframeRect.top + bridgeRect.top}px`;
++      anchor.style.height = `${Math.max(1, bridgeRect.height)}px`;
+       anchor.style.left = `${iframeRect.left + bridgeRect.left + bridgeRect.width / 2}px`;
+       return anchor;
+     },
+@@ -526,6 +557,7 @@
        }
 
        if (type === `${PREFIX}selection`) {
@@ -728,7 +822,15 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
          pendingTextRef.current = message.text;
          pendingAnchorRef.current = message.anchor ?? null;
          setDraftTargets([]); // a new selection always starts a fresh draft
-@@ -570,6 +601,7 @@
+@@ -551,6 +583,7 @@
+           // the intermediate toolbar and go straight to the comment composer.
+           || (message.pinpoint && currentMode === "selection")
+         ) {
++          setToolbarState(null);
+           // Release iframe focus so the popover's textarea autofocus lands in the
+           // parent (otherwise the iframe keeps focus and swallows further keys).
+           iframeRef.current?.blur();
+@@ -570,6 +603,7 @@
                {
                  key: message.targetKey,
                  label: message.targetLabel,
@@ -736,7 +838,16 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
                  text: message.text,
                  anchor: message.anchor ?? null,
                },
-@@ -604,6 +636,7 @@
+@@ -580,6 +614,8 @@
+             });
+           }
+         } else {
++          // Let the host save the prior draft before showing a new range.
++          setCommentPopover(null);
+           setToolbarState({
+             element: anchor,
+             source: null,
+@@ -604,6 +640,7 @@
              {
                key: message.key,
                label: message.label,
@@ -744,7 +855,38 @@ diff --git a/components/html-viewer/useHtmlAnnotation.ts b/components/html-viewe
                text: message.text,
                anchor: message.anchor ?? null,
              },
-@@ -941,5 +974,6 @@
+@@ -641,18 +678,16 @@
+         const r = message.rect;
+         const iframeRect = iframe.getBoundingClientRect();
+         anchor.style.top = `${iframeRect.top + r.top}px`;
++        anchor.style.height = `${Math.max(1, r.height)}px`;
+         anchor.style.left = `${iframeRect.left + r.left + r.width / 2}px`;
+         window.dispatchEvent(new Event("scroll"));
+       }
+
+       if (type === `${PREFIX}keytype`) {
+-        // Type-to-comment: only when the markup toolbar is showing (matches the
+-        // markdown path, where AnnotationToolbar owns this keydown). Open a comment
+-        // pre-filled with the typed char.
+-        if (!toolbarStateRef.current) return;
+-        const key = message.key;
++        // The sandbox may request a composer, never supply its body.
++        if (message.key !== "Enter" || !toolbarStateRef.current) return;
+         const text = pendingTextRef.current;
+-        if (!key || !text) return;
++        if (!text) return;
+         const anchor = anchorRef.current ?? getOrCreateAnchor();
+         // Release iframe focus so the popover textarea can take it (and the rest of
+         // the typing) — otherwise the iframe keeps focus and the bridge eats keys.
+@@ -662,7 +697,6 @@
+           anchorEl: anchor,
+           contextText: text,
+           selectedText: text,
+-          initialText: key,
+           draftKey: htmlCommentDraftKey(text, pendingAnchorRef.current),
+         });
+       }
+@@ -941,5 +975,6 @@
      removeDraftTarget,
      flashDraftTarget,
      composerFocusToken,
