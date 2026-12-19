@@ -791,28 +791,40 @@ export function createD1ArtifactRepository(
     const published = await readPublishedVersion(projectId, record.versionId, true);
     return {...published, artifact: {...published.artifact, reviewMode: record.reviewMode}};
   };
-  const readStagedUploadOrNull = async (
+  const stagedUploadStatements = (
     projectId: string,
     uploadId: string,
     principalId: string,
-  ): Promise<StagedUpload | null> => {
-    const row = await database.prepare(`
+  ): D1PreparedStatement[] => [
+    database.prepare(`
       SELECT id, project_id AS projectId, principal_id AS principalId, status,
         manifest_digest AS manifestDigest, entry_path AS entryPath,
         routing_mode AS routingMode, created_at AS createdAt,
         expires_at AS expiresAt, committed_version_id AS committedVersionId
       FROM staged_uploads
       WHERE project_id = ? AND id = ? AND principal_id = ?
-    `).bind(projectId, uploadId, principalId)
-      .first<z.input<typeof stagedUploadSchema>>();
-    if (row === null) return null;
-    const upload = stagedUploadSchema.parse(row);
-    const filesResult = await database.prepare(`
+    `).bind(projectId, uploadId, principalId),
+    database.prepare(`
       SELECT storage_token AS storageToken, path, size,
         media_type AS mediaType, sha256, disposition,
         uploaded_at AS uploadedAt
-      FROM staged_upload_files WHERE upload_id = ? ORDER BY path
-    `).bind(uploadId).all<z.input<typeof stagedFileSchema>>();
+      FROM staged_upload_files WHERE upload_id = ? AND EXISTS (
+        SELECT 1 FROM staged_uploads u WHERE u.id = staged_upload_files.upload_id
+          AND u.project_id = ? AND u.principal_id = ?
+      ) ORDER BY path
+    `).bind(uploadId, projectId, principalId),
+  ];
+  // The same two reads can stand alone or follow a mutation inside its
+  // transaction. Never mix a committed status with an earlier file list.
+  const stagedUploadFromResults = (
+    [header, filesResult]: readonly D1Result[],
+  ): StagedUpload | null => {
+    if (header === undefined || filesResult === undefined) {
+      throw new Error("D1 did not return the staged upload.");
+    }
+    const row = header.results[0];
+    if (row === undefined) return null;
+    const upload = stagedUploadSchema.parse(row);
     const files = filesResult.results.map((file) => stagedFileSchema.parse(file));
     const manifest = createManifest({
       entryPath: upload.entryPath,
@@ -825,7 +837,7 @@ export function createD1ArtifactRepository(
       routingMode: upload.routingMode,
     });
     if (manifest.digest !== upload.manifestDigest) {
-      throw new Error(`Staged upload ${uploadId} has an invalid manifest digest.`);
+      throw new Error(`Staged upload ${upload.id} has an invalid manifest digest.`);
     }
     const stagedFiles: readonly StagedUploadFile[] = files.map((file) => ({
       entry: {
@@ -840,6 +852,13 @@ export function createD1ArtifactRepository(
     }));
     return {...upload, files: stagedFiles, manifest};
   };
+  const readStagedUploadOrNull = async (
+    projectId: string,
+    uploadId: string,
+    principalId: string,
+  ): Promise<StagedUpload | null> => stagedUploadFromResults(
+    await database.batch(stagedUploadStatements(projectId, uploadId, principalId)),
+  );
   const assertSourceReady = async (
     source: PublicationSource,
     manifestDigest: string,
@@ -2215,7 +2234,7 @@ export function createD1ArtifactRepository(
 
     createStagedUpload: async (command: CreateStagedUpload) => {
       await assertProjectActive(command.projectId);
-      await database.batch([
+      const results = await database.batch([
         database.prepare(`
           INSERT INTO staged_uploads (
             id, project_id, principal_id, status, manifest_digest, entry_path,
@@ -2248,12 +2267,9 @@ export function createD1ArtifactRepository(
             file.entry.disposition,
           ]),
         ),
+        ...stagedUploadStatements(command.projectId, command.id, command.principalId),
       ]);
-      const upload = await readStagedUploadOrNull(
-        command.projectId,
-        command.id,
-        command.principalId,
-      );
+      const upload = stagedUploadFromResults(results.slice(-2));
       if (upload === null) throw new Error("The staged upload was not persisted.");
       return upload;
     },
@@ -2277,25 +2293,21 @@ export function createD1ArtifactRepository(
       storageToken,
       uploadedAt,
     ) => {
-      await assertProjectActive(projectId);
-      const result = await database.prepare(`
-        UPDATE staged_upload_files SET uploaded_at = ?
-        WHERE upload_id = ? AND storage_token = ? AND EXISTS (
-          SELECT 1 FROM staged_uploads u
-          WHERE u.id = staged_upload_files.upload_id AND u.project_id = ?
-            AND u.principal_id = ? AND u.status = 'open'
-            AND u.expires_at > ?
-        )
-      `).bind(
-        uploadedAt,
-        uploadId,
-        storageToken,
-        projectId,
-        principalId,
-        uploadedAt,
-      ).run();
-      if (result.meta.changes !== 1) {
-        const upload = await readStagedUploadOrNull(projectId, uploadId, principalId);
+      const [result, ...snapshot] = await database.batch([
+        database.prepare(`
+          UPDATE staged_upload_files SET uploaded_at = ?
+          WHERE upload_id = ? AND storage_token = ? AND EXISTS (
+            SELECT 1 FROM staged_uploads u JOIN projects p ON p.id = u.project_id
+            WHERE u.id = staged_upload_files.upload_id AND u.project_id = ?
+              AND u.principal_id = ? AND u.status = 'open' AND u.expires_at > ?
+              AND p.installation_id = ? AND p.archived_at IS NULL
+          )
+        `).bind(uploadedAt, uploadId, storageToken, projectId, principalId, uploadedAt, installationId),
+        ...stagedUploadStatements(projectId, uploadId, principalId),
+      ]);
+      const upload = stagedUploadFromResults(snapshot);
+      if (result?.meta.changes !== 1) {
+        await assertProjectActive(projectId);
         if (upload === null) throw new UploadNotFound({message: "The staged upload does not exist."});
         if (upload.status !== uploadStatuses.open) {
           throw new UploadClosed({message: "The staged upload is already committed."});
@@ -2305,7 +2317,6 @@ export function createD1ArtifactRepository(
         }
         throw new UploadFileNotFound({message: "The staged upload file does not exist."});
       }
-      const upload = await readStagedUploadOrNull(projectId, uploadId, principalId);
       if (upload === null) throw new Error("The staged upload disappeared.");
       return upload;
     },
