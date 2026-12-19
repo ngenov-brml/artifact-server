@@ -69,6 +69,8 @@ const maximumPageSize = 100;
 export interface ArtifactDetails {
   readonly artifact: ArtifactRecord;
   readonly current: ArtifactVersion;
+  /** Included only when a Review link points at a different saved version. */
+  readonly reviewVersion?: ArtifactVersion;
 }
 
 /** One artifact and one exact saved version selected for a version-level action. */
@@ -82,6 +84,10 @@ export interface ReadArtifactCommand {
   readonly artifactId: string;
   readonly principal: Principal;
   readonly projectId: string | null;
+}
+
+interface ReadArtifactDetailsCommand extends ReadArtifactCommand {
+  readonly reviewVersionId?: string | undefined;
 }
 
 /** Input for reading one exact saved version. */
@@ -259,7 +265,7 @@ interface ArtifactManagementOperations {
     command: DeleteArtifactCommand,
   ) => Effect.Effect<ArtifactDeletion, ArtifactManagementFailure>;
   readonly getArtifact: (
-    command: ReadArtifactCommand,
+    command: ReadArtifactDetailsCommand,
   ) => Effect.Effect<ArtifactDetails, ArtifactManagementFailure>;
   readonly getVersion: (
     command: ReadArtifactVersionCommand,
@@ -380,8 +386,14 @@ function makeArtifactManagementService(
   );
 
   const getArtifact = Effect.fn("ArtifactManagementService.getArtifact")(
-    function*(command: ReadArtifactCommand) {
+    function*(command: ReadArtifactDetailsCommand) {
       const {artifact, saved: current} = yield* readVersion(command, null);
+      if (command.reviewVersionId !== undefined && command.reviewVersionId !== current.version.id) {
+        // Reuse this request's project and visibility checks. Never substitute
+        // the current version for a missing or foreign historical target.
+        const reviewVersion = yield* requireVersion(artifact, command.reviewVersionId);
+        return {artifact, current, reviewVersion};
+      }
       return {artifact, current};
     },
   );

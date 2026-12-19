@@ -285,6 +285,7 @@ export interface ArtifactPage {
 export interface ArtifactDetails {
   readonly artifact: Artifact;
   readonly current: ArtifactVersion;
+  readonly reviewVersion?: ArtifactVersion | undefined;
   readonly links: {
     readonly artifact: string;
     /** The artifact's own live origin; present only for a linked artifact. */
@@ -372,6 +373,7 @@ const artifactPageSchema: z.ZodType<ArtifactPage> = z.object({
 const artifactDetailsSchema: z.ZodType<ArtifactDetails> = z.object({
   artifact: artifactSchema,
   current: artifactVersionSchema,
+  reviewVersion: artifactVersionSchema.optional(),
   links: z.object({
     artifact: z.url(),
     live: z.url().optional(),
@@ -971,12 +973,19 @@ export const api = {
     if (search.trim() !== "") query.set("search", search.trim());
     return request(artifactPageSchema, `/api/v1/artifacts?${query}`);
   },
-  artifact: (projectId: string, artifactId: string, session: "active" | "bootstrap" = "active") => request(
-    artifactDetailsSchema,
-    `/api/v1/artifacts/${encodeURIComponent(artifactId)}?${projectQuery(projectId)}`,
-    undefined,
-    session,
-  ),
+  artifact: (
+    projectId: string, artifactId: string, reviewVersionId: string | null = null,
+    session: "active" | "bootstrap" = "active",
+  ) => {
+    const query = new URLSearchParams({projectId});
+    if (reviewVersionId !== null) query.set("reviewVersionId", reviewVersionId);
+    return request(
+      artifactDetailsSchema,
+      `/api/v1/artifacts/${encodeURIComponent(artifactId)}?${query}`,
+      undefined,
+      session,
+    );
+  },
   versions: (projectId: string, artifactId: string) => request(
     z.object({
       artifactId: z.string(),

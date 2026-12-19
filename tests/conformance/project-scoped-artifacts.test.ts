@@ -48,7 +48,7 @@ describe("project-scoped artifacts", () => {
     await removeTestInstallation(installation);
   });
 
-  test("default use stays simple while project boundaries stay isolated", async () => {
+  test("PRJ-002-B PRJ-002-F: default use stays simple while project boundaries stay isolated", async () => {
     const initialProjects = projectListSchema.parse(await (await apiFetch(
       "/api/v1/projects",
     )).json());
@@ -174,6 +174,23 @@ describe("project-scoped artifacts", () => {
       idempotencyKey: "project-scope-second-version",
       projectId: created.id,
     });
+    const review = (versionId: string) => apiFetch(
+      `/api/v1/artifacts/${projectArtifact.body.artifact.id}?projectId=${created.id}&reviewVersionId=${versionId}`,
+    );
+    const past = await review(projectArtifact.body.version.id);
+    expect(past.status).toBe(200);
+    await expect(past.json()).resolves.toMatchObject({
+      current: {version: {id: second.body.version.id}},
+      reviewVersion: {version: {id: projectArtifact.body.version.id}},
+    });
+    const current = await review(second.body.version.id);
+    expect(current.status).toBe(200);
+    await expect(current.json()).resolves.not.toHaveProperty("reviewVersion");
+    const foreign = await review(defaultArtifact.body.version.id);
+    const absent = await review("ver_absent");
+    expect(foreign.status).toBe(404);
+    expect(absent.status).toBe(404);
+    expect(await foreign.json()).toEqual(await absent.json());
     const crossProjectComparison = await apiFetch(
       `/api/v1/artifacts/${projectArtifact.body.artifact.id}/comparisons?` +
         `projectId=${defaultProjectId}&fromVersionId=${projectArtifact.body.version.id}` +

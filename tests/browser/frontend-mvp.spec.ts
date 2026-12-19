@@ -970,6 +970,8 @@ test.describe("Artifact Server frontend MVP", () => {
         });
       });
 
+      const reads: string[] = [];
+      fixture.page.on("request", (request) => reads.push(new URL(request.url()).pathname));
       await fixture.page.goto(target.body.links.review);
       const reviewFrame = fixture.page.frameLocator(".as-artifact-frame");
       const preview = reviewFrame.frameLocator("iframe");
@@ -977,6 +979,10 @@ test.describe("Artifact Server frontend MVP", () => {
         .toBeVisible();
       await expect(preview.getByRole("heading", {name: "Newer target content"}))
         .toHaveCount(0);
+      const artifactPath = `/api/v1/artifacts/${target.body.artifact.id}`;
+      expect(reads.filter((path) => path === artifactPath)).toHaveLength(1);
+      expect(reads).not.toContain(`${artifactPath}/versions/${target.body.version.id}`);
+      expect(reads).toContain(`${artifactPath}/versions/${target.body.version.id}/file`);
       expect(new URL(fixture.page.url()).searchParams.get("version"))
         .toBe(target.body.version.id);
       await fixture.page.goto(decoy.body.links.review);

@@ -272,6 +272,12 @@ describe("Cloudflare D1 restricted artifacts", () => {
     expect(stale.status).toBe(409);
     expect(failureSchema.parse(await stale.json()).error.code).toBe("ARTIFACT_MUTATION_CONFLICT");
     expect((await readArtifact(plainMember, published.id)).status).toBe(404);
+    const restrictedReview = await worker.fetch(
+      `${origin}/api/v1/artifacts/${published.id}?reviewVersionId=${published.currentVersionId}`,
+      {headers: {Cookie: sessionCookie(plainMember)}},
+    );
+    expect(restrictedReview.status).toBe(404);
+    expect(failureSchema.parse(await restrictedReview.json()).error.code).toBe("ARTIFACT_NOT_FOUND");
     const versionUrl = `${origin}/api/v1/artifacts/${published.id}/versions/${published.currentVersionId}`;
     const readFile = (member: SeededMember) => worker.fetch(`${versionUrl}/file?path=index.html`, {
       headers: {Cookie: sessionCookie(member)},

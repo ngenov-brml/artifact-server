@@ -116,14 +116,23 @@ export function ReviewApp() {
   const initialArtifact = useRef<{
     readonly projectId: string;
     readonly artifactId: string;
+    readonly versionId: string | null;
     readonly request: Promise<ArtifactDetails>;
   } | null>(null);
-  const loadArtifact = useCallback((projectId: string, artifactId: string): Promise<ArtifactDetails> => {
+  const loadArtifact = useCallback(async (
+    projectId: string, artifactId: string, versionId: string | null,
+  ): Promise<ArtifactDetails> => {
     const pending = initialArtifact.current;
     initialArtifact.current = null;
-    return pending?.projectId === projectId && pending.artifactId === artifactId
-      ? pending.request
-      : api.artifact(projectId, artifactId);
+    if (pending?.projectId === projectId && pending.artifactId === artifactId && pending.versionId === versionId) {
+      try {
+        return await pending.request;
+      } catch (cause) {
+        // Only an active request can expire the session that passed startup.
+        if (!(cause instanceof ApiError && cause.status === 401)) throw cause;
+      }
+    }
+    return api.artifact(projectId, artifactId, versionId);
   }, []);
   const [projects, setProjects] = useState<readonly Project[]>([]);
   const [sessionState, setSessionState] = useState<
@@ -144,11 +153,11 @@ export function ReviewApp() {
       // A deep link already identifies its target. Overlap its authenticated
       // read with startup, but only consume it after both session and project
       // checks. An old 401 must never expire a newly minted local session.
-      const {projectId, artifactId} = readReviewLocation();
+      const {projectId, artifactId, versionId} = readReviewLocation();
       if (!inSettings && projectId && artifactId && artifactId !== "." && artifactId !== "..") {
-        const request = api.artifact(projectId, artifactId, "bootstrap");
+        const request = api.artifact(projectId, artifactId, versionId, "bootstrap");
         void request.catch(() => undefined);
-        initialArtifact.current = {artifactId, projectId, request};
+        initialArtifact.current = {artifactId, projectId, request, versionId};
       }
       const [loadedAccessContext, initialSession, initialProjects, screens] = await Promise.all([
         api.accessContext(),
@@ -357,7 +366,7 @@ function ArtifactReview({
   startInInteract,
   theme,
 }: {
-  readonly loadArtifact: (projectId: string, artifactId: string) => Promise<ArtifactDetails>;
+  readonly loadArtifact: (projectId: string, artifactId: string, versionId: string | null) => Promise<ArtifactDetails>;
   readonly onCreateProject: (name: string) => Promise<Project>;
   readonly onThemeChange: () => void;
   readonly projects: readonly Project[];
@@ -544,6 +553,9 @@ function ArtifactReview({
     && !catalog.loading && catalog.error === null;
   const filteredOut = outsideResults && catalog.constrained && catalog.nextCursor === null;
 
+  // Include the exact target when opening an artifact. Switching versions of
+  // an already open artifact only needs the separate version endpoint.
+  const readDetails = useEffectEvent((artifactId: string) => loadArtifact(projectId, artifactId, selectedVersionId));
   useEffect(() => {
     setVersions([]);
     setHistoryError(null);
@@ -560,9 +572,10 @@ function ArtifactReview({
     setDetailError(null);
     void (async () => {
       try {
-        const loadedDetails = await loadArtifact(projectId, selectedArtifactId);
+        const loadedDetails = await readDetails(selectedArtifactId);
         if (!current) return;
         setDetails(loadedDetails);
+        if (loadedDetails.reviewVersion !== undefined) setSelectedVersion(loadedDetails.reviewVersion);
         setSelectedVersionId((selected) => {
           return selected ?? loadedDetails.current.version.id;
         });

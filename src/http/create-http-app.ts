@@ -172,6 +172,7 @@ const accessSettingSchema = z.enum([
   accessSettings.restricted,
 ]);
 const artifactTagsSchema = z.array(z.string()).default([]);
+const reviewVersionIdSchema = z.string().min(1).max(200).optional();
 const projectIdSchema = z.string().trim().min(1).max(200);
 const createProjectSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -1744,6 +1745,7 @@ export function createHttpApp(
   });
 
   app.get("/api/v1/artifacts/:artifactId", async (context) => {
+    const reviewVersionId = reviewVersionIdSchema.parse(context.req.query("reviewVersionId"));
     const read = await runHttpApplicationEffect(
       context,
       dependencies,
@@ -1753,6 +1755,7 @@ export function createHttpApp(
           artifactId: context.req.param("artifactId"),
           principal: context.get("principal"),
           projectId: requestedProjectId(context),
+          reviewVersionId,
         });
         // The binding observation is a lazy local-deployment decoration;
         // everywhere else the disabled service answers null and the read
@@ -3177,7 +3180,7 @@ function artifactDetailsResponse(
   contentDomain: string,
   details: ArtifactDetails,
 ) {
-  return {
+  const response = {
     artifact: details.artifact,
     current: artifactVersionResponse(requestUrl, contentDomain, details.current),
     links: {
@@ -3187,6 +3190,11 @@ function artifactDetailsResponse(
         requestUrl,
       ).toString(),
     },
+  };
+  if (details.reviewVersion === undefined) return response;
+  return {
+    ...response,
+    reviewVersion: artifactVersionResponse(requestUrl, contentDomain, details.reviewVersion),
   };
 }
 

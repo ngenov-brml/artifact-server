@@ -2500,9 +2500,10 @@ export function createD1ArtifactRepository(
           WHERE project_id = ? AND id = ? AND artifact_id = ?
         `).bind(projectId, versionId, artifactId),
         database.prepare(`
-          SELECT path, size, media_type AS mediaType, sha256, disposition
-          FROM manifest_entries WHERE version_id = ? ORDER BY path
-        `).bind(versionId),
+          SELECT e.path, e.size, e.media_type AS mediaType, e.sha256, e.disposition
+          FROM manifest_entries e JOIN versions v ON v.id = e.version_id
+          WHERE v.project_id = ? AND v.id = ? AND v.artifact_id = ? ORDER BY e.path
+        `).bind(projectId, versionId, artifactId),
       ]);
       const versionRow = versionResult?.results[0] ?? null;
       if (versionRow === null) return null;

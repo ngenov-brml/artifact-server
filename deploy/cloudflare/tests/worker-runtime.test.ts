@@ -391,6 +391,16 @@ describe("Cloudflare Worker runtime", () => {
     expect(versionListSchema.parse(await versions.json()).versions)
       .toHaveLength(2);
 
+    const historical = await worker.fetch(
+      `${origin}/api/v1/artifacts/${publication.artifact.id}?reviewVersionId=${publication.version.id}`,
+      {headers: {Authorization: `Bearer ${apiToken}`}},
+    );
+    expect(historical.status).toBe(200);
+    expect(await historical.json()).toMatchObject({
+      current: {version: {number: 2}},
+      reviewVersion: {version: {id: publication.version.id, number: 1}},
+    });
+
     const actions = await worker.fetch(
       `${origin}/api/v1/artifacts/${publication.artifact.id}/actions`,
       {headers: {Authorization: `Bearer ${apiToken}`}},
