@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ExternalLinkIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 
-import { api, type ArtifactVersion } from "@/api/client";
+import {ApiError} from "@/api/client";
 import {formatBytes} from "@/lib/presentation";
 import {
   frameMessageSchema,
@@ -13,15 +13,10 @@ import {
   type ReviewLink,
 } from "@/review-frame/protocol";
 
-/*
- * The pieces every Review document surface shares: the isolated review frame
- * bridge and the loading and terminal states. HTML previews use them from the
- * main bundle; the Markdown preview uses them from its own lazy chunk.
- */
-
 export interface PreviewDocument {
   /** Content base injected into authored HTML; null for generated documents. */
   readonly baseHref: string | null;
+  readonly documentId: string;
   readonly entryPath: string;
   readonly html: string;
 }
@@ -60,26 +55,6 @@ export interface ReviewFrameBindings {
 }
 
 /**
- * Return the content base for one exact version. A one-file version has no
- * sub-resources to lease, so it skips the preview-lease database write and
- * uses its own content origin directly.
- */
-export async function versionLeaseBase(
-  projectId: string,
-  artifactId: string,
-  version: ArtifactVersion,
-): Promise<string> {
-  if (version.manifest.entries.length === 1) {
-    return version.links.version;
-  }
-  const lease = await api.previewLease(projectId, artifactId, version.version.id);
-  if (lease.versionId !== version.version.id) {
-    throw new Error("The preview lease resolved a different version.");
-  }
-  return lease.baseUrl;
-}
-
-/**
  * The isolated review frame for one prepared document: it relays annotation
  * state in both directions. The frame may mount before its document is ready
  * (`previewDocument` null), so it loads in parallel with rendering and stays
@@ -114,9 +89,18 @@ export function ReviewDocumentFrame({
     readOnly,
     selectedThreadId,
   } = bindings;
-  const [frameReady, setFrameReady] = useState(false);
+  const [frameGeneration, setFrameGeneration] = useState(0);
+  const [mountedId, setMountedId] = useState<string | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const initialisedRef = useRef(false);
+  const sent = useRef<{
+    readonly documentId: string;
+    readonly active: boolean;
+    readonly annotations: readonly ReviewAnnotation[];
+    readonly isLight: boolean;
+    readonly selectedThreadId: string | null;
+    readonly selectionRequest: number;
+  } | null>(null);
+  const documentId = previewDocument?.documentId ?? null;
   const active = annotateModeActive && !suspended;
   const entryPath = previewDocument?.entryPath ?? null;
 
@@ -126,7 +110,7 @@ export function ReviewDocumentFrame({
     frame.postMessage(message, window.location.origin);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent<unknown>): void => {
       if (event.source !== frameRef.current?.contentWindow) return;
       if (event.origin !== window.location.origin) return;
@@ -134,7 +118,14 @@ export function ReviewDocumentFrame({
       if (!parsed.success) return;
       const message = parsed.data;
       if (message.type === "as-review-ready") {
-        setFrameReady(true);
+        sent.current = null;
+        setMountedId(null);
+        setFrameGeneration((value) => value + 1);
+        return;
+      }
+      if (message.documentId !== documentId || sent.current?.documentId !== documentId) return;
+      if (message.type === "as-review-mounted") {
+        setMountedId(documentId);
         return;
       }
       if (message.type === "as-review-select") {
@@ -151,7 +142,7 @@ export function ReviewDocumentFrame({
         if (linkRelay && !suspended) onOpenLink?.(message.link);
         return;
       }
-      if (readOnly || suspended || entryPath === null || !initialisedRef.current) return;
+      if (readOnly || suspended || entryPath === null) return;
       if (message.type === "as-review-annotate-mode-request") {
         onAnnotateModeChange(message.active);
         return;
@@ -160,7 +151,7 @@ export function ReviewDocumentFrame({
       onSelectionChange(selection === null ? null : {
         ...selection,
         edit: (action, key) => postToFrame({
-          action, key, serial: selection.serial, type: "as-review-edit-selection", v: reviewProtocolVersion,
+          action, documentId, key, serial: selection.serial, type: "as-review-edit-selection", v: reviewProtocolVersion,
         }),
         path: entryPath,
       });
@@ -169,6 +160,7 @@ export function ReviewDocumentFrame({
     return () => window.removeEventListener("message", onMessage);
   }, [
     annotations,
+    documentId,
     entryPath,
     linkRelay,
     onAnnotateModeChange,
@@ -181,71 +173,62 @@ export function ReviewDocumentFrame({
     suspended,
   ]);
 
-  useEffect(() => {
-    if (!frameReady || previewDocument === null || initialisedRef.current) return;
-    initialisedRef.current = true;
-    postToFrame({
-      annotateModeActive: active,
-      annotations: [...annotations],
-      baseHref: previewDocument.baseHref,
-      entryPath: previewDocument.entryPath,
-      html: previewDocument.html,
-      isLight,
-      linkRelay,
-      readOnly,
-      themeTokens: reviewThemeTokens(),
-      type: "as-review-init",
-      v: reviewProtocolVersion,
-    });
-    if (selectedThreadId !== null) {
-      postToFrame({threadId: selectedThreadId, type: "as-review-focus", v: reviewProtocolVersion});
+  useLayoutEffect(() => {
+    if (frameGeneration === 0) return;
+    const previous = sent.current;
+    if (previewDocument === null) {
+      if (previous !== null) {
+        postToFrame({documentId: previous.documentId, type: "as-review-reset", v: reviewProtocolVersion});
+        sent.current = null;
+      }
+      return;
     }
-  }, [active, annotations, frameReady, isLight, linkRelay, postToFrame, previewDocument, readOnly, selectedThreadId]);
-
-  useEffect(() => {
-    if (!initialisedRef.current) return;
-    postToFrame({
-      active,
-      type: "as-review-annotate-mode",
-      v: reviewProtocolVersion,
-    });
-  }, [active, postToFrame]);
-
-  useEffect(() => {
-    if (!initialisedRef.current) return undefined;
-    const frame = window.requestAnimationFrame(() => {
+    const header = {documentId: previewDocument.documentId, v: reviewProtocolVersion} as const;
+    const initial = previous?.documentId !== header.documentId;
+    if (initial) {
       postToFrame({
+        ...header,
+        annotateModeActive: active,
+        annotations: [...annotations],
+        baseHref: previewDocument.baseHref,
+        entryPath: previewDocument.entryPath,
+        html: previewDocument.html,
         isLight,
+        linkRelay,
+        readOnly,
         themeTokens: reviewThemeTokens(),
-        type: "as-review-theme",
-        v: reviewProtocolVersion,
+        type: "as-review-init",
       });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [isLight, postToFrame]);
-
-  useEffect(() => {
-    if (!initialisedRef.current) return;
-    postToFrame({
-      annotations: [...annotations],
-      type: "as-review-annotations",
-      v: reviewProtocolVersion,
-    });
-  }, [annotations, postToFrame]);
-
-  useEffect(() => {
-    if (!initialisedRef.current) return;
-    postToFrame({
-      threadId: selectedThreadId,
-      type: "as-review-focus",
-      v: reviewProtocolVersion,
-    });
-  }, [postToFrame, selectedThreadId, selectionRequest]);
+    } else {
+      if (previous.active !== active) {
+        postToFrame({...header, active, type: "as-review-annotate-mode"});
+      }
+      if (previous.annotations !== annotations) {
+        postToFrame({...header, annotations: [...annotations], type: "as-review-annotations"});
+      }
+      if (previous.isLight !== isLight) {
+        // The shell writes its palette after this child has committed.
+        window.requestAnimationFrame(() => {
+          if (sent.current?.documentId === header.documentId && sent.current.isLight === isLight) {
+            postToFrame({...header, isLight, themeTokens: reviewThemeTokens(), type: "as-review-theme"});
+          }
+        });
+      }
+    }
+    if (initial ? selectedThreadId !== null
+      : previous.selectedThreadId !== selectedThreadId || previous.selectionRequest !== selectionRequest) {
+      postToFrame({...header, threadId: selectedThreadId, type: "as-review-focus"});
+    }
+    sent.current = {...header, active, annotations, isLight, selectedThreadId, selectionRequest};
+  }, [
+    active, annotations, frameGeneration, isLight, linkRelay, postToFrame, previewDocument,
+    readOnly, selectedThreadId, selectionRequest,
+  ]);
 
   return (
     <iframe
       className="as-artifact-frame"
-      data-pending={previewDocument === null}
+      data-pending={documentId === null || mountedId !== documentId}
       ref={frameRef}
       src="/review-frame"
       title={title}
@@ -286,6 +269,10 @@ function reviewThemeTokens() {
     "--warning": value("--as-gold"),
     "--warning-foreground": value("--as-canvas"),
   };
+}
+
+export function canRetryPreview(error: Error | null): boolean {
+  return !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429;
 }
 
 export function TerminalPreviewState({

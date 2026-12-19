@@ -6,9 +6,15 @@ import type {
 } from "@plannotator/ui/components/html-viewer";
 
 /** Protocol version carried by every host <-> review-frame message. */
-export const reviewProtocolVersion = 1;
+export const reviewProtocolVersion = 2;
 
 const versionSchema = z.literal(reviewProtocolVersion);
+// WindowProxy and origin stay the same when the shell reuses its frame.
+// Fence every document message, including delayed edits from a prior draft.
+const documentMessage = {
+  documentId: z.string().min(1).max(64),
+  v: versionSchema,
+};
 
 const anchorPointSchema = z.object({
   x: z.number().min(0).max(1),
@@ -85,11 +91,15 @@ export type ReviewSelection = z.infer<typeof selectionSchema>;
 /** Every message the host is allowed to send into the review frame. */
 export const hostMessageSchema = z.discriminatedUnion("type", [
   z.object({
+    type: z.literal("as-review-reset"),
+    ...documentMessage,
+  }),
+  z.object({
     action: z.enum(["clear", "flash", "remove", "pick", "stop"]),
     key: targetKeySchema.optional(),
     serial: z.number().int().positive(),
     type: z.literal("as-review-edit-selection"),
-    v: versionSchema,
+    ...documentMessage,
   }).strict(),
   z.object({
     annotateModeActive: z.boolean().optional(),
@@ -103,28 +113,28 @@ export const hostMessageSchema = z.discriminatedUnion("type", [
     readOnly: z.boolean(),
     themeTokens: themeTokensSchema,
     type: z.literal("as-review-init"),
-    v: versionSchema,
+    ...documentMessage,
   }),
   z.object({
     annotations: z.array(reviewAnnotationSchema),
     type: z.literal("as-review-annotations"),
-    v: versionSchema,
+    ...documentMessage,
   }),
   z.object({
     isLight: z.boolean(),
     themeTokens: themeTokensSchema,
     type: z.literal("as-review-theme"),
-    v: versionSchema,
+    ...documentMessage,
   }),
   z.object({
     active: z.boolean(),
     type: z.literal("as-review-annotate-mode"),
-    v: versionSchema,
+    ...documentMessage,
   }),
   z.object({
     threadId: z.string().nullable(),
     type: z.literal("as-review-focus"),
-    v: versionSchema,
+    ...documentMessage,
   }),
 ]);
 
@@ -168,29 +178,33 @@ export const frameMessageSchema = z.discriminatedUnion("type", [
     v: versionSchema,
   }),
   z.object({
+    type: z.literal("as-review-mounted"),
+    ...documentMessage,
+  }),
+  z.object({
     selection: selectionSchema.nullable(),
     type: z.literal("as-review-selection"),
-    v: versionSchema,
+    ...documentMessage,
   }).strict(),
   z.object({
     threadId: z.string().nullable(),
     type: z.literal("as-review-select"),
-    v: versionSchema,
+    ...documentMessage,
   }),
   z.object({
     active: z.boolean(),
     type: z.literal("as-review-annotate-mode-request"),
-    v: versionSchema,
+    ...documentMessage,
   }),
   z.object({
     threadIds: z.array(z.string()),
     type: z.literal("as-review-unanchored"),
-    v: versionSchema,
+    ...documentMessage,
   }),
   z.object({
     link: reviewLinkSchema,
     type: z.literal("as-review-open-link"),
-    v: versionSchema,
+    ...documentMessage,
   }),
 ]);
 

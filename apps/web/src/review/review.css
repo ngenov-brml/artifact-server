@@ -4330,6 +4330,12 @@ select:focus-visible {
  * Both panels keep their layout while hidden, so switching views is a
  * visibility change with no reflow, reload, or shift of the surrounding UI.
  */
+.as-html-preview {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+}
+
 .as-markdown-preview {
   background: var(--as-surface);
   display: grid;
@@ -4380,29 +4386,29 @@ select:focus-visible {
   white-space: nowrap;
 }
 
-.as-markdown-preview__panels {
+.as-document-panels {
   display: grid;
   min-height: 0;
 }
 
-.as-markdown-preview__panel {
+.as-document-panel {
   grid-area: 1 / 1;
   min-height: 0;
   min-width: 0;
   position: relative;
 }
 
-.as-markdown-preview__panel[data-active="false"] {
+.as-document-panel[data-active="false"] {
   pointer-events: none;
   visibility: hidden;
 }
 
-.as-markdown-preview__panel--source {
+.as-document-panel--source {
   overflow: auto;
   overscroll-behavior: contain;
 }
 
-.as-markdown-preview__panel--source:focus-visible {
+.as-document-panel--source:focus-visible {
   outline: 2px solid var(--as-iris);
   outline-offset: -2px;
 }
@@ -4436,6 +4442,8 @@ select:focus-visible {
 }
 
 .as-artifact-frame[data-pending="true"] {
+  inset: 0;
+  position: absolute;
   visibility: hidden;
 }
 

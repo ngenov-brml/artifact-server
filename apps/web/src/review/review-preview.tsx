@@ -1,22 +1,16 @@
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import {api, type ArtifactVersion} from "@/api/client";
 
 import {
-  api, ApiError,
-  type ArtifactVersion,
-} from "@/api/client";
-
-import {
-  PreviewState,
-  ReviewDocumentFrame,
+  canRetryPreview,
   TerminalPreviewState,
-  versionLeaseBase,
   type PreviewActions,
-  type PreviewDocument,
   type PreviewEntry,
   type ReviewFrameBindings,
 } from "./review-document-frame.tsx";
 
-import type { MarkdownPreview as MarkdownPreviewComponent } from "./markdown-preview.tsx";
+import {DocumentPreview} from "./document-preview.tsx";
 
 /** Render one exact immutable manifest entry in the Artifact Server preview surface. */
 export function ReviewPreview({
@@ -54,13 +48,24 @@ export function ReviewPreview({
   readonly selectedPath: string | null;
   readonly version: ArtifactVersion | null;
 }) {
+  const bindings: ReviewFrameBindings = {
+    annotateModeActive,
+    annotations,
+    isLight,
+    onAnnotateModeChange,
+    onSelectAnnotation,
+    onSelectionChange,
+    selectionRequest,
+    onUnanchoredChange,
+    readOnly,
+    selectedThreadId,
+  };
+  const documentProps = {
+    artifactId, bindings, onSelectPath, onSourceViewChange: onMarkdownSourceViewChange,
+    projectId, sourceView: markdownSourceView,
+  };
   if (version === null) {
-    return (
-      <PreviewState
-        description="Reading the selected immutable version."
-        title="Loading preview"
-      />
-    );
+    return <DocumentPreview {...documentProps} target={null} />;
   }
   const path = selectedPath ?? version.manifest.entryPath;
   const entry = version.manifest.entries.find(
@@ -89,181 +94,48 @@ export function ReviewPreview({
   }
   const mediaType = mediaTypeEssence(entry.mediaType);
   const identity = `${version.version.id}:${entry.path}`;
-  const bindings: ReviewFrameBindings = {
-    annotateModeActive,
-    annotations,
-    isLight,
-    onAnnotateModeChange,
-    onSelectAnnotation,
-    onSelectionChange,
-    selectionRequest,
-    onUnanchoredChange,
-    readOnly,
-    selectedThreadId,
-  };
-  if (mediaType === "text/html") {
+  if (mediaType === "text/html" || mediaType === "text/markdown") {
     return (
-      <HtmlPreview
-        actions={commonActions}
-        artifactId={artifactId}
-        bindings={bindings}
-        entry={entry}
-        key={identity}
-        projectId={projectId}
-        version={version}
-      />
-    );
-  }
-  if (mediaType === "text/markdown") {
-    return (
-      <LazyMarkdownPreview
-        actions={commonActions}
-        artifactId={artifactId}
-        bindings={bindings}
-        entry={entry}
-        key={identity}
-        onSelectPath={onSelectPath}
-        onSourceViewChange={onMarkdownSourceViewChange}
-        projectId={projectId}
-        sourceView={markdownSourceView}
-        version={version}
-      />
-    );
-  }
-  if (mediaType.startsWith("image/") || mediaType.startsWith("video/")) {
-    return (
-      <NativeMediaPreview
-        actions={commonActions}
-        artifactName={artifactName}
-        entry={entry}
-        key={identity}
-        kind={mediaType.startsWith("image/") ? "image" : "video"}
-        onProbe={() => api.probeVersionMedia(
-          projectId,
-          artifactId,
-          version.version.id,
-          entry.path,
-        )}
-        source={api.versionMediaUrl(
-          projectId,
-          artifactId,
-          version.version.id,
-          entry.path,
-        )}
+      <DocumentPreview
+        {...documentProps}
+        target={{actions: commonActions, entry, markdown: mediaType === "text/markdown", version}}
       />
     );
   }
   return (
-    <TerminalPreviewState
-      actions={commonActions}
-      description="This type of file has no preview. Download it to open it in a suitable app."
-      mediaType={entry.mediaType}
-      path={entry.path}
-      size={entry.size}
-      title="Preview not supported"
-    />
-  );
-}
-
-function HtmlPreview({
-  actions,
-  artifactId,
-  bindings,
-  entry,
-  projectId,
-  version,
-}: {
-  readonly actions: PreviewActions;
-  readonly artifactId: string;
-  readonly bindings: ReviewFrameBindings;
-  readonly entry: PreviewEntry;
-  readonly projectId: string;
-  readonly version: ArtifactVersion;
-}) {
-  const [previewDocument, setPreviewDocument] = useState<PreviewDocument | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let current = true;
-    void (async () => {
-      try {
-        const [html, resolvedBase] = await Promise.all([
-          api.versionFile(
+    <DocumentPreview {...documentProps} target={null}>
+      {mediaType.startsWith("image/") || mediaType.startsWith("video/") ? (
+        <NativeMediaPreview
+          actions={commonActions}
+          artifactName={artifactName}
+          entry={entry}
+          key={identity}
+          kind={mediaType.startsWith("image/") ? "image" : "video"}
+          onProbe={() => api.probeVersionMedia(
             projectId,
             artifactId,
             version.version.id,
             entry.path,
-          ),
-          versionLeaseBase(projectId, artifactId, version),
-        ]);
-        if (current) {
-          setPreviewDocument({
-            baseHref: documentBaseUrl(resolvedBase, entry.path),
-            entryPath: entry.path,
-            html,
-          });
-        }
-      } catch (cause) {
-        if (!current) return;
-        setError(
-          cause instanceof Error ? cause : new Error("Artifact preview failed."),
-        );
-      } finally {
-        if (current) setLoading(false);
-      }
-    })();
-    return () => {
-      current = false;
-    };
-  }, [artifactId, attempt, entry.path, projectId, version.version.id]);
-
-  if (error !== null || (!loading && previewDocument === null)) {
-    return (
-      <TerminalPreviewState
-        actions={actions}
-        description={error?.message ?? "The HTML document could not be loaded."}
-        onRetry={canRetryPreview(error) ? () => {
-          setError(null);
-          setLoading(true);
-          setAttempt((value) => value + 1);
-        } : undefined}
-        mediaType={entry.mediaType}
-        path={entry.path}
-        size={entry.size}
-        title="Preview unavailable"
-      />
-    );
-  }
-  // Mount the review frame immediately so its code boots while HTML loads.
-  return (
-    <>
-      <ReviewDocumentFrame
-        bindings={bindings}
-        previewDocument={loading ? null : previewDocument}
-        title={`${version.version.artifactId} version ${version.version.number}`}
-      />
-      {loading ? (
-        <PreviewState
-          description={`Reading ${entry.path} from the selected version.`}
-          title="Loading preview"
+          )}
+          source={api.versionMediaUrl(
+            projectId,
+            artifactId,
+            version.version.id,
+            entry.path,
+          )}
         />
-      ) : null}
-    </>
+      ) : (
+        <TerminalPreviewState
+          actions={commonActions}
+          description="This type of file has no preview. Download it to open it in a suitable app."
+          mediaType={entry.mediaType}
+          path={entry.path}
+          size={entry.size}
+          title="Preview not supported"
+        />
+      )}
+    </DocumentPreview>
   );
-}
-
-function documentBaseUrl(versionBaseUrl: string, entryPath: string): string {
-  const entryUrl = new URL(
-    entryPath.split("/").map(encodeURIComponent).join("/"),
-    versionBaseUrl,
-  );
-  return new URL(".", entryUrl).toString();
-}
-
-function canRetryPreview(error: Error | null): boolean {
-  return !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429;
 }
 
 function NativeMediaPreview({
@@ -388,68 +260,4 @@ function NativeMediaPreview({
 
 function mediaTypeEssence(mediaType: string): string {
   return mediaType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-}
-
-type MarkdownPreviewProps = ComponentProps<typeof MarkdownPreviewComponent>;
-
-let markdownPreviewModule: Promise<typeof MarkdownPreviewComponent> | undefined;
-let loadedMarkdownPreview: typeof MarkdownPreviewComponent | null = null;
-
-/**
- * Markdown views, their renderer, highlighter, and diagram support live in a
- * chunk loaded only when a Markdown entry is shown, so other previews never
- * pay for them. The chunk is loaded by hand rather than through Suspense,
- * whose fallback throttling would hold a ready document back for 300 ms.
- */
-function LazyMarkdownPreview(props: MarkdownPreviewProps) {
-  const [Preview, setPreview] = useState(() => loadedMarkdownPreview);
-  const [failure, setFailure] = useState<Error | null>(null);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    if (Preview !== null) return undefined;
-    let current = true;
-    markdownPreviewModule ??= import("./markdown-preview.tsx").then((module) => {
-      loadedMarkdownPreview = module.MarkdownPreview;
-      return module.MarkdownPreview;
-    });
-    void markdownPreviewModule.then(
-      (component) => {
-        if (current) setPreview(() => component);
-        return undefined;
-      },
-      (cause: unknown) => {
-        markdownPreviewModule = undefined;
-        if (current) setFailure(cause instanceof Error ? cause : new Error("Markdown preview could not load."));
-        return undefined;
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [Preview, attempt]);
-
-  if (Preview !== null) return <Preview {...props} />;
-  if (failure !== null) {
-    return (
-      <TerminalPreviewState
-        actions={props.actions}
-        description={failure.message}
-        mediaType={props.entry.mediaType}
-        onRetry={() => {
-          setFailure(null);
-          setAttempt((value) => value + 1);
-        }}
-        path={props.entry.path}
-        size={props.entry.size}
-        title="Preview unavailable"
-      />
-    );
-  }
-  return (
-    <PreviewState
-      description={`Reading ${props.entry.path} from the selected version.`}
-      title="Loading preview"
-    />
-  );
 }

@@ -9,6 +9,7 @@ import {
   type PublishResponse,
 } from "../support/publishing.js";
 import {listThreadsOverApi} from "./comment-api.js";
+import {htmlFile, publishFiles} from "./review-files-fixture.js";
 import {localLogin, startBrowserFixture, stopBrowserFixture, type BrowserFixture} from "./browser-fixture.js";
 
 function reviewUrl(fixture: BrowserFixture, publication: PublishResponse): string {
@@ -103,10 +104,11 @@ test.describe("Native Markdown review", () => {
         idempotencyKey: "markdown-preview-large", mediaType: "text/markdown", path: "large.md",
       })).body;
       const source = "# Recoverable source\n\nOriginal bytes remain readable.\n";
-      const recoverable = (await publishNew(fixture.server, fixture.installation, {
-        accessSetting: "account_required", content: source, idempotencyKey: "markdown-preview-lease-recovery",
-        mediaType: "text/markdown", path: "readme.md",
-      })).body;
+      // Only a bundle with subresources requires a preview lease.
+      const recoverable = await publishFiles(fixture, [
+        {bytes: new TextEncoder().encode(source), mediaType: "text/markdown", path: "readme.md"},
+        htmlFile("related.html", "Related"),
+      ], {entry: "readme.md"});
       await localLogin(fixture);
       await fixture.page.goto(reviewUrl(fixture, unknown));
       await expect(fixture.page.getByRole("heading", {name: "Preview not supported"})).toBeVisible();

@@ -84,3 +84,134 @@ test("CMT-016-F: late unauthorized startup reads cannot expire a new local sessi
     await stopBrowserFixture(fixture);
   }
 });
+
+test("CMT-016-B MDV-003-B DRF-001-B: switches reuse one viewer, with separate sandboxes, drafts and leases", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  const release = Promise.withResolvers<void>();
+  try {
+    await localLogin(fixture);
+    const early = await publishFiles(fixture, [htmlFile("index.html", "Early")]);
+    const latest = await publishFiles(fixture, [
+      htmlFile("index.html", "Current"),
+      {
+        bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>'),
+        mediaType: "image/svg+xml", path: "map.svg",
+      },
+      {bytes: new TextEncoder().encode("# Survey notes"), mediaType: "text/markdown", path: "notes.md"},
+    ], {previous: early});
+    const other = await publishFiles(fixture, [
+      {bytes: new TextEncoder().encode("# Another survey"), mediaType: "text/markdown", path: "notes.md"},
+    ], {entry: "notes.md", name: "Other"});
+    const requests: string[] = [];
+    page.on("request", (request) => requests.push(new URL(request.url()).pathname));
+    // Interception disables Chromium's network cache. Repeated reads here
+    // would therefore reach the real file handler and object store.
+    await page.route(`**/versions/${early.version.id}?*`, async (route) => {
+      await release.promise;
+      await route.continue();
+    });
+    await page.goto(workspace(latest.links.review));
+    const viewer = page.frameLocator(".as-artifact-frame");
+    const document = viewer.frameLocator("iframe");
+    const heading = document.getByRole("heading");
+    await expect(heading).toHaveText("Current");
+    await heading.evaluate((node) => { node.setAttribute("data-original", "true"); });
+    await heading.click();
+    const field = page.getByRole("textbox", {name: "Comment on selection"});
+    await field.fill("Current version draft");
+    await field.press("Escape");
+
+    await page.getByRole("tab", {name: "Files"}).click();
+    const files = page.getByRole("list", {name: "Version files"});
+    await files.getByRole("button", {name: /notes.md/u}).click();
+    await expect(heading).toHaveText("Survey notes");
+    await files.getByRole("button", {name: /map.svg/u}).click();
+    await expect(page.getByRole("img", {name: /map.svg/u})).toBeVisible();
+    await expect(viewer.locator("iframe")).toHaveCount(0);
+    await files.getByRole("button", {name: /index.html/u}).click();
+    await expect(heading).toHaveText("Current");
+    await expect(heading).not.toHaveAttribute("data-original");
+    expect(requests.filter((path) => path.endsWith("/preview-leases"))).toHaveLength(1);
+    expect(requests.filter((path) => path.endsWith("/file"))).toHaveLength(2);
+
+    await page.getByRole("tab", {name: "History"}).click();
+    await page.getByRole("button", {name: /^Version 1/u}).click();
+    await expect(viewer.locator("iframe")).toHaveCount(0);
+    await expect(page.locator(".as-artifact-frame")).toBeHidden();
+    release.resolve();
+    await expect(heading).toHaveText("Early");
+    await heading.click();
+    await expect(field).toHaveValue("");
+    await field.press("Escape");
+    await page.getByRole("tab", {name: "History"}).click();
+    await page.getByRole("button", {name: /^Version 2/u}).click();
+    await expect(heading).toHaveText("Current");
+    await heading.click();
+    await expect(field).toHaveValue("Current version draft");
+    await field.press("Escape");
+
+    await page.getByRole("button", {name: /^Other ·/u}).click();
+    await expect(heading).toHaveText("Another survey");
+    expect(new URL(page.url()).searchParams.get("version")).toBe(other.version.id);
+    await expect(field).toHaveCount(0);
+    expect(requests.filter((path) => path === "/review-frame")).toHaveLength(1);
+    expect(requests.filter((path) => path.endsWith("/preview-leases"))).toHaveLength(1);
+    expect(requests.filter((path) => path.endsWith("/file"))).toHaveLength(4);
+  } finally {
+    release.resolve();
+    await stopBrowserFixture(fixture);
+  }
+});
+
+test("MDV-003-F CMT-003-F: expired leases renew and queued messages from a previous file are ignored", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  try {
+    await localLogin(fixture);
+    const guide = await publishFiles(fixture, [
+      htmlFile("index.html", "First page"), htmlFile("second.html", "Next page"),
+    ]);
+    let leases = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.endsWith("/preview-leases")) leases += 1;
+    });
+    await page.goto(workspace(guide.links.review));
+    const viewer = page.frameLocator(".as-artifact-frame");
+    const heading = viewer.frameLocator("iframe").getByRole("heading");
+    await expect(heading).toHaveText("First page");
+    await page.evaluate(() => {
+      window.addEventListener("message", (event: MessageEvent<unknown>) => {
+        if (event.origin === location.origin && event.data === "replay-complete") {
+          document.body.dataset["replayComplete"] = "true";
+        }
+      });
+      window.addEventListener("message", (event: MessageEvent<{type?: string}>) => {
+        if (event.origin !== location.origin || event.data?.type !== "as-review-selection") return;
+        document.body.dataset["priorSelection"] ??= JSON.stringify(event.data);
+      });
+    });
+    await heading.click();
+    await page.getByRole("textbox", {name: "Comment on selection"}).press("Escape");
+    const previous = await page.locator("body").getAttribute("data-prior-selection");
+    if (previous === null) throw new Error("The first document did not emit a selection.");
+    await page.clock.setFixedTime(new Date(Date.now() + 20 * 60_000));
+    await page.getByRole("tab", {name: "Files"}).click();
+    await page.getByRole("list", {name: "Version files"}).getByRole("button", {name: /second.html/u}).click();
+    await expect(heading).toHaveText("Next page");
+    expect(leases).toBe(2);
+    // Replay the real event from the same trusted WindowProxy. Origin and
+    // source checks alone would accept it after a document switch.
+    await viewer.locator("body").evaluate((_body, selection) => {
+      window.parent.postMessage(JSON.parse(selection), location.origin);
+      window.parent.postMessage("replay-complete", location.origin);
+    }, previous);
+    await expect(page.locator("body")).toHaveAttribute("data-replay-complete", "true");
+    await expect(page.getByRole("tab", {name: "Files"})).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("textbox", {name: "Comment on selection"})).toHaveCount(0);
+    await heading.click();
+    await expect(page.getByRole("textbox", {name: "Comment on selection"})).toBeVisible();
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});

@@ -4,7 +4,7 @@ import {
   type HtmlDraft,
   type ViewerHandle,
 } from "@plannotator/ui/components/html-viewer";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 
 import { withBaseHref } from "./base-href.ts";
@@ -22,6 +22,7 @@ import {
 interface ReviewSession {
   readonly annotateModeActive: boolean;
   readonly annotations: Annotation[];
+  readonly documentId: string;
   readonly entryPath: string;
   readonly html: string;
   readonly linkRelay: boolean;
@@ -61,6 +62,7 @@ function sessionFrom(init: ReviewInit): ReviewSession {
   return {
     annotateModeActive: init.annotateModeActive ?? true,
     annotations: init.annotations.map(toAnnotation),
+    documentId: init.documentId,
     entryPath: init.entryPath,
     html: withBaseHref(init.html, init.baseHref),
     linkRelay: init.linkRelay ?? false,
@@ -78,6 +80,10 @@ function applyTheme(theme: ReviewInit | ReviewTheme): void {
   root.classList.toggle("light", theme.isLight);
 }
 
+function send(message: FrameMessage): void {
+  window.parent.postMessage(message, window.location.origin);
+}
+
 /**
  * The review frame: a same-origin document whose only job is to host
  * `@plannotator/ui`'s sandboxed HTML annotation surface and relay its events
@@ -92,9 +98,13 @@ export function ReviewFrame(): React.ReactNode {
   const selectedRef = useRef<string | null>(null);
   const paintedIdsRef = useRef<ReadonlySet<string>>(new Set<string>());
 
-  const send = useCallback((message: FrameMessage): void => {
-    window.parent.postMessage(message, window.location.origin);
-  }, []);
+  const activeDocument = useRef<string | null>(null);
+  const documentId = session?.documentId;
+  useLayoutEffect(() => {
+    if (documentId !== undefined) {
+      send({documentId, type: "as-review-mounted", v: reviewProtocolVersion});
+    }
+  }, [documentId]);
 
   useEffect(() => {
     // Framed by the application shell or nothing: a top-level review frame has
@@ -106,7 +116,18 @@ export function ReviewFrame(): React.ReactNode {
       const parsed = hostMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
       const message = parsed.data;
-      if (message.type === "as-review-init") {
+      if (message.type !== "as-review-init" && message.documentId !== activeDocument.current) return;
+      if (message.type === "as-review-init" || message.type === "as-review-reset") {
+        draftRef.current = null;
+        selectedRef.current = null;
+        setSelectedThreadId(null);
+        if (message.type === "as-review-reset") {
+          activeDocument.current = null;
+          paintedIdsRef.current = new Set();
+          setSession(null);
+          return;
+        }
+        activeDocument.current = message.documentId;
         applyTheme(message);
         paintedIdsRef.current = new Set(
           message.annotations.filter((item) => item.anchor !== null).map((item) => item.threadId),
@@ -157,14 +178,14 @@ export function ReviewFrame(): React.ReactNode {
     return () => {
       window.removeEventListener("message", onMessage);
     };
-  }, [send]);
+  }, []);
 
   // Only a generated Markdown document carries the link relay script. Any
   // other document's messages are ignored, and every relayed link is
   // revalidated here and again by the host before it is opened or selected.
   const linkRelay = session?.linkRelay ?? false;
   useEffect(() => {
-    if (!linkRelay) return undefined;
+    if (!linkRelay || documentId === undefined) return undefined;
     const onMessage = (event: MessageEvent<unknown>): void => {
       if (event.origin !== "null") return;
       const fromViewer = Array.from(document.querySelectorAll("iframe"))
@@ -176,11 +197,11 @@ export function ReviewFrame(): React.ReactNode {
         ? {href: parsed.data.target, kind: "external"}
         : {kind: "path", path: parsed.data.target});
       if (!link.success) return;
-      send({link: link.data, type: "as-review-open-link", v: reviewProtocolVersion});
+      send({documentId, link: link.data, type: "as-review-open-link", v: reviewProtocolVersion});
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [linkRelay, send]);
+  }, [documentId, linkRelay]);
 
   // The viewer paints marks for its initial prop set when the bridge reports
   // ready. Reconcile subsequent changes by id, including resolved threads.
@@ -202,9 +223,11 @@ export function ReviewFrame(): React.ReactNode {
   }, [annotations]);
 
   const handleDraft = useCallback((draft: HtmlDraft | null): void => {
+    if (documentId !== activeDocument.current) return;
     if (draft === null && draftRef.current === null) return;
     draftRef.current = draft;
     send({
+      documentId,
       selection: draft === null ? null : {
         anchor: reviewAnchorFrom(
           draft.text,
@@ -224,25 +247,29 @@ export function ReviewFrame(): React.ReactNode {
       type: "as-review-selection",
       v: reviewProtocolVersion,
     });
-  }, [send]);
+  }, [documentId]);
 
   const handleSelect = useCallback((threadId: string | null): void => {
+    if (documentId !== activeDocument.current) return;
     selectedRef.current = threadId;
     setSelectedThreadId(threadId);
-    send({threadId, type: "as-review-select", v: reviewProtocolVersion});
-  }, [send]);
+    send({documentId, threadId, type: "as-review-select", v: reviewProtocolVersion});
+  }, [documentId]);
 
   const handleUnanchored = useCallback((threadIds: string[]): void => {
-    send({threadIds, type: "as-review-unanchored", v: reviewProtocolVersion});
-  }, [send]);
+    if (documentId !== activeDocument.current) return;
+    send({documentId, threadIds, type: "as-review-unanchored", v: reviewProtocolVersion});
+  }, [documentId]);
 
   const requestAnnotateMode = useCallback((active: boolean): void => {
+    if (documentId !== activeDocument.current) return;
     send({
       active,
+      documentId,
       type: "as-review-annotate-mode-request",
       v: reviewProtocolVersion,
     });
-  }, [send]);
+  }, [documentId]);
 
   if (session === null) {
     return (
@@ -259,6 +286,7 @@ export function ReviewFrame(): React.ReactNode {
       fullViewport
       hideControls
       inputMethod="pinpoint"
+      key={session.documentId}
       mode="comment"
       onDraftChange={handleDraft}
       onAnnotateModeExit={session.supportsAnnotateMode
