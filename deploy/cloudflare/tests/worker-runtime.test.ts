@@ -102,7 +102,7 @@ describe("Cloudflare Worker runtime", () => {
     expect((await putWithGrant()).status).toBe(409);
   }, 60_000);
 
-  it("ART-008-B ART-009-F: D1 returns all sorted tags with an exact catalog match and none for a partial tag", async () => {
+  it("ART-008 ART-009: D1 returns all sorted tags with an exact catalog match and none for a partial tag", async () => {
     const file = await stageFile("<h1>Tagged</h1>");
     const tags = ['draft "one"', "finance, europe", "zeta"];
     const saved = await worker.fetch(file.commitUrl, {
