@@ -588,6 +588,11 @@ test("CMT-003-B DRF-001-B PRV-006-B: dragging preserves native copy and opens a 
     await expect(content.locator("body")).toHaveAttribute("data-copied", "First");
     await expect(page.getByRole("button", {name: "Open inspector"})).toBeVisible();
     await expect(field).toHaveCount(0);
+    await fixture.context.grantPermissions(["clipboard-read", "clipboard-write"], {origin: fixture.server.baseUrl});
+    await copy.click();
+    await expect(viewer.getByRole("button", {name: "Copied!"})).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("First");
+    await expect(field).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(copy).toHaveCount(0);
     await expect(page.getByRole("button", {name: "Annotate mode"})).toHaveAttribute("aria-pressed", "true");
