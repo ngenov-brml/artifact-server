@@ -50,7 +50,7 @@ import {
   type ArtifactVersion,
   type PageCursor,
   type ReviewMode,
-  type VersionRecord,
+  type ListedVersion,
 } from "../core/model.js";
 import type {
   ChangeArtifactAccessSetting,
@@ -88,6 +88,10 @@ export interface ReadArtifactCommand {
 
 interface ReadArtifactDetailsCommand extends ReadArtifactCommand {
   readonly reviewVersionId?: string | undefined;
+}
+
+interface ListVersionsCommand extends ReadArtifactCommand {
+  readonly includeEntry?: boolean;
 }
 
 /** Input for reading one exact saved version. */
@@ -136,6 +140,7 @@ export interface ChangeArtifactTagsCommand extends ReadArtifactCommand {
 export interface ListArtifactsCommand {
   readonly comments?: "all" | "with" | "without";
   readonly cursor: PageCursor | null;
+  readonly includeEntry?: boolean;
   readonly limit: number;
   readonly principal: Principal;
   readonly projectId: string | null;
@@ -274,8 +279,8 @@ interface ArtifactManagementOperations {
     command: ReadArtifactVersionCommand,
   ) => Effect.Effect<ArtifactVersionDetails, ArtifactManagementFailure>;
   readonly listVersions: (
-    command: ReadArtifactCommand,
-  ) => Effect.Effect<readonly VersionRecord[], ArtifactManagementFailure>;
+    command: ListVersionsCommand,
+  ) => Effect.Effect<readonly ListedVersion[], ArtifactManagementFailure>;
   readonly listArtifactActions: (
     command: ListArtifactActionsCommand,
   ) => Effect.Effect<ArtifactActionPage, ArtifactManagementFailure>;
@@ -409,7 +414,7 @@ function makeArtifactManagementService(
   );
 
   const listVersions = Effect.fn("ArtifactManagementService.listVersions")(
-    function*(command: ReadArtifactCommand) {
+    function*(command: ListVersionsCommand) {
       const project = yield* resolveProjectForRead(
         command.principal,
         command.projectId,
@@ -418,6 +423,7 @@ function makeArtifactManagementService(
         command.principal,
         project.id,
         command.artifactId,
+        command.includeEntry,
       );
       yield* authorization.requireArtifactRead(command.principal);
       return versions;
@@ -444,6 +450,7 @@ function makeArtifactManagementService(
       return yield* dependencies.repository.listArtifacts({
         comments,
         cursor: command.cursor,
+        includeEntry: command.includeEntry === true,
         limit,
         projectId: project.id,
         restrictedScope: visibility.listingScope(command.principal),

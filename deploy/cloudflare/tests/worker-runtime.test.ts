@@ -122,6 +122,11 @@ describe("Cloudflare Worker runtime", () => {
     };
     expect(await catalog("Finance, Europe")).toEqual([{artifact: {id: artifact.id, tags}}]);
     expect(await catalog("Finance, Eur")).toEqual([]);
+    const entry = {mediaType: "text/html; charset=utf-8", path: "index.html", size: "<h1>Tagged</h1>".length};
+    const list = await worker.fetch(`${origin}/api/v1/artifacts?tag=zeta&includeEntry=1`, {headers});
+    expect(await list.json()).toMatchObject({artifacts: [{artifact: {id: artifact.id}, entry}]});
+    const history = await worker.fetch(`${origin}/api/v1/artifacts/${artifact.id}/versions?includeEntry=1`, {headers});
+    expect(await history.json()).toMatchObject({versions: [{entry, version: {number: 1}}]});
     const details = await worker.fetch(`${origin}/api/v1/artifacts/${artifact.id}`, {headers});
     expect(await details.json()).toMatchObject({artifact: {id: artifact.id, tags}});
   }, 30_000);

@@ -19,7 +19,7 @@ import {
   type ArtifactRecord,
   type ArtifactVersion,
   type PublishedVersion,
-  type VersionRecord,
+  type ListedVersion,
 } from "../core/model.js";
 import type {ArtifactVersionRead, RestrictedArtifactScope} from "../core/ports.js";
 
@@ -83,7 +83,8 @@ export interface ArtifactVisibilityRepository {
   readonly listArtifactVersions: (
     projectId: string,
     artifactId: string,
-  ) => Effect.Effect<readonly VersionRecord[], ArtifactRepositoryFailure>;
+    includeEntry?: boolean,
+  ) => Effect.Effect<readonly ListedVersion[], ArtifactRepositoryFailure>;
 }
 
 /** The member directory facts the gate needs about a content-session holder. */
@@ -109,7 +110,7 @@ export interface VisibleArtifactVersion {
 /** One visible artifact together with every saved version. */
 export interface VisibleArtifactVersions {
   readonly artifact: VisibleArtifact;
-  readonly versions: readonly VersionRecord[];
+  readonly versions: readonly ListedVersion[];
 }
 
 type GateFailure = ArtifactNotFound | ArtifactRepositoryFailure;
@@ -194,6 +195,7 @@ interface ArtifactVisibilityOperations {
     principal: Principal,
     projectId: string,
     artifactId: string,
+    includeEntry?: boolean,
   ) => Effect.Effect<VisibleArtifactVersions, GateFailure>;
   /** The restricted artifacts a listing or search may return to the principal. */
   readonly listingScope: (principal: Principal) => RestrictedArtifactScope;
@@ -341,10 +343,10 @@ function makeArtifactVisibilityService(
     repository.findVersionRecord(artifact.projectId, artifact.id, versionId);
 
   const listVersions = Effect.fn("ArtifactVisibilityService.listVersions")(
-    function*(principal: Principal, projectId: string, artifactId: string) {
+    function*(principal: Principal, projectId: string, artifactId: string, includeEntry?: boolean) {
       const [artifact, versions] = yield* Effect.all([
         repository.findArtifact(projectId, artifactId),
-        repository.listArtifactVersions(projectId, artifactId),
+        repository.listArtifactVersions(projectId, artifactId, includeEntry),
       ], {concurrency: 2});
       return {artifact: yield* admit(principal, artifact), versions};
     },

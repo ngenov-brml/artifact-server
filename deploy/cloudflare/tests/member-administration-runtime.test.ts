@@ -278,6 +278,12 @@ describe("Cloudflare D1 restricted artifacts", () => {
     );
     expect(restrictedReview.status).toBe(404);
     expect(failureSchema.parse(await restrictedReview.json()).error.code).toBe("ARTIFACT_NOT_FOUND");
+    const headers = {Cookie: sessionCookie(plainMember)};
+    const catalog = await worker.fetch(`${origin}/api/v1/artifacts?includeEntry=1`, {headers});
+    expect(catalog.status).toBe(200);
+    expect(await catalog.text()).not.toContain(published.id);
+    const history = await worker.fetch(`${origin}/api/v1/artifacts/${published.id}/versions?includeEntry=1`, {headers});
+    expect(history.status).toBe(404);
     const versionUrl = `${origin}/api/v1/artifacts/${published.id}/versions/${published.currentVersionId}`;
     const readFile = (member: SeededMember) => worker.fetch(`${versionUrl}/file?path=index.html`, {
       headers: {Cookie: sessionCookie(member)},

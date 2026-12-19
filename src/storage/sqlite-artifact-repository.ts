@@ -77,6 +77,7 @@ import {
   type StagedUploadFile,
   type VersionContent,
   type VersionRecord,
+  type ListedVersion,
 } from "../core/model.js";
 import type {
   AgentDispatchRepository,
@@ -156,6 +157,7 @@ import {
   restrictedScopeParameters,
   storedAccessSetting,
 } from "./restricted-access-storage.js";
+import {listedEntrySchema, listedEntrySql} from "./listed-entry.js";
 import {
   defaultGitHistoryMaximumCopiedFiles,
   type GitHistoryLimits,
@@ -277,6 +279,7 @@ const artifactRowSchema = z.object({
 });
 const artifactListRowSchema = artifactRowSchema.extend({
   commentCount: z.number().int().nonnegative(),
+  entry: listedEntrySchema,
   versionCount: z.number().int().positive(),
 });
 const artifactTagRowSchema = z.object({
@@ -1977,7 +1980,8 @@ export class SqliteArtifactRepository implements
   listArtifactVersions(
     projectId: string,
     artifactId: string,
-  ): Promise<readonly VersionRecord[]> {
+    includeEntry?: boolean,
+  ): Promise<readonly ListedVersion[]> {
     return Promise.resolve().then(() => {
       if (this.#readArtifactOrNull(projectId, artifactId) === null) return [];
       const rows = this.#database
@@ -1993,12 +1997,13 @@ export class SqliteArtifactRepository implements
             content_token AS contentToken,
             publisher_principal_id AS publisherPrincipalId,
             created_at AS createdAt
+            ${listedEntrySql(includeEntry, "versions")}
            FROM versions
            WHERE project_id = ? AND artifact_id = ?
            ORDER BY number DESC`,
         )
         .all(projectId, artifactId);
-      return z.array(versionRowSchema).parse(rows);
+      return z.array(versionRowSchema.extend({entry: listedEntrySchema})).parse(rows);
     });
   }
 
@@ -2057,6 +2062,7 @@ export class SqliteArtifactRepository implements
                 WHERE versions.project_id = artifacts.project_id
                   AND versions.artifact_id = artifacts.id
               ) AS versionCount
+              ${listedEntrySql(command.includeEntry, "artifacts")}
             FROM artifacts
             WHERE project_id = ?
               AND deleted_at IS NULL

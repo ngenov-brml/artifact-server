@@ -1559,11 +1559,22 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
     });
 
     const filtered = await fetch(
-      `${server.baseUrl}/api/v1/artifacts?tag=postgres`,
+      `${server.baseUrl}/api/v1/artifacts?tag=postgres&includeEntry=1`,
       {headers: bearerHeaders(repositoryIdentity.apiToken)},
     );
     expect(filtered.status).toBe(200);
-    expect(artifactListSchema.parse(await filtered.json()).artifacts).toHaveLength(1);
+    const filteredBody = await filtered.json();
+    expect(artifactListSchema.parse(filteredBody).artifacts).toHaveLength(1);
+    const entry = {mediaType: "text/html; charset=utf-8", path: "index.html", size: "<p>repository version two</p>".length};
+    expect(filteredBody).toMatchObject({artifacts: [{entry}]});
+    const history = await authenticatedFetch(
+      server.baseUrl, repositoryIdentity.apiToken,
+      `/api/v1/artifacts/${first.body.artifact.id}/versions?includeEntry=1`,
+    );
+    expect(await history.json()).toMatchObject({versions: [
+      {entry, version: {id: secondBody.version.id}},
+      {entry, version: {id: first.body.version.id}},
+    ]});
 
     const accessChange = await mutateArtifact(
       server.baseUrl,

@@ -36,7 +36,7 @@ import type {
   SourceBindingRecord,
   SourceFreshness,
   StagedUpload,
-  VersionRecord,
+  ListedVersion,
   VersionContent,
 } from "./model.js";
 
@@ -229,6 +229,7 @@ export type RestrictedArtifactScope =
 export interface ListArtifacts {
   readonly comments: "all" | "with" | "without";
   readonly cursor: PageCursor | null;
+  readonly includeEntry?: boolean;
   readonly limit: number;
   readonly projectId: string;
   /** Which restricted artifacts the reader may see; others are filtered out. */
@@ -723,7 +724,8 @@ export interface ArtifactRepository {
   listArtifactVersions(
     projectId: string,
     artifactId: string,
-  ): Promise<readonly VersionRecord[]>;
+    includeEntry?: boolean,
+  ): Promise<readonly ListedVersion[]>;
   restoreVersion(command: RestoreArtifactVersion): Promise<ArtifactState>;
   transferOwnership(command: TransferArtifactOwnership): Promise<ArtifactState>;
 }

@@ -113,7 +113,7 @@ import {
   type RegisteredAgentRecord,
   type SourceBindingRecord,
   type VersionContent,
-  type VersionRecord,
+  type ListedVersion,
 } from "../core/model.js";
 import type { BlobStore } from "../core/ports.js";
 import { isUploadGrantToken } from "../core/upload-grant.js";
@@ -1729,6 +1729,7 @@ export function createHttpApp(
         management.listArtifacts({
           comments: query.comments,
           cursor: decodePageCursor(query.cursor),
+          includeEntry: context.req.query("includeEntry") === "1",
           limit: query.limit,
           principal: context.get("principal"),
           projectId: requestedProjectId(context),
@@ -1793,6 +1794,7 @@ export function createHttpApp(
       ArtifactManagementService.use((management) =>
         management.listVersions({
           artifactId: context.req.param("artifactId"),
+          includeEntry: context.req.query("includeEntry") === "1",
           principal: context.get("principal"),
           projectId: requestedProjectId(context),
         })
@@ -3203,9 +3205,10 @@ function artifactPageResponse(
   page: ArtifactPage,
 ) {
   return {
-    artifacts: page.items.map(({commentCount, versionCount, ...artifact}) => ({
+    artifacts: page.items.map(({commentCount, entry, versionCount, ...artifact}) => ({
       artifact,
       commentCount,
+      entry,
       links: {
         artifact: artifactBrowserUrl(requestUrl, artifact.id),
         management: new URL(
@@ -3543,9 +3546,10 @@ function artifactVersionResponse(
 function versionResponse(
   requestUrl: URL,
   contentDomain: string,
-  version: VersionRecord,
+  {entry, ...version}: ListedVersion,
 ) {
   return {
+    entry,
     links: {
       review: artifactReviewUrl(
         requestUrl,

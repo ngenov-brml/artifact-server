@@ -37,6 +37,7 @@ import {
   restrictedScopeParameters,
   storedAccessSetting,
 } from "../../../src/storage/restricted-access-storage.js";
+import {listedEntrySchema, listedEntrySql} from "../../../src/storage/listed-entry.js";
 import {
   accessSettings,
   reviewModes,
@@ -304,6 +305,7 @@ const artifactRowSchema = z.object({
 });
 const artifactListRowSchema = artifactRowSchema.extend({
   commentCount: z.coerce.number().int().nonnegative(),
+  entry: listedEntrySchema,
   versionCount: z.coerce.number().int().positive(),
 });
 const versionRowSchema = z.object({
@@ -543,13 +545,15 @@ const artifactSelect = `
     created_at AS createdAt, deleted_at AS deletedAt, ${artifactTags("artifacts")}
   FROM artifacts
 `;
-const versionSelect = `
+const selectVersions = (includeEntry?: boolean) => `
   SELECT id, project_id AS projectId, artifact_id AS artifactId, number,
     manifest_digest AS manifestDigest, entry_path AS entryPath,
     routing_mode AS routingMode, content_token AS contentToken,
     publisher_principal_id AS publisherPrincipalId, created_at AS createdAt
+    ${listedEntrySql(includeEntry, "versions")}
   FROM versions
 `;
+const versionSelect = selectVersions();
 // Keep the release pointer and its version in the same read, including when
 // a concurrent publish or restore changes which version is current.
 const publicationSelect = `
@@ -2512,14 +2516,14 @@ export function createD1ArtifactRepository(
         .map((row) => entryRowSchema.parse(row));
       return {manifest: buildManifest(version, stored), version};
     },
-    listArtifactVersions: async (projectId, artifactId) => {
-      const result = await database.prepare(`${versionSelect}
+    listArtifactVersions: async (projectId, artifactId, includeEntry) => {
+      const result = await database.prepare(`${selectVersions(includeEntry)}
         WHERE project_id = ? AND artifact_id = ? AND EXISTS (
           SELECT 1 FROM artifacts a WHERE a.id = versions.artifact_id
             AND a.project_id = versions.project_id AND a.deleted_at IS NULL
         ) ORDER BY number DESC
       `).bind(projectId, artifactId).all<z.input<typeof versionRowSchema>>();
-      return result.results.map((row) => versionRowSchema.parse(row));
+      return z.array(versionRowSchema.extend({entry: listedEntrySchema})).parse(result.results);
     },
     listExpiredStagedUploads: async (
       expiredBefore: string,
@@ -2622,6 +2626,7 @@ export function createD1ArtifactRepository(
               WHERE versions.project_id = artifacts.project_id
                 AND versions.artifact_id = artifacts.id
             ) AS versionCount
+            ${listedEntrySql(command.includeEntry, "artifacts")}
           FROM artifacts
           WHERE project_id = ? AND deleted_at IS NULL
             AND (restricted = 0 OR ? = 1 OR owner_principal_id = ?)

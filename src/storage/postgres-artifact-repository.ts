@@ -68,6 +68,7 @@ import {
   type StagedUploadFile,
   type VersionContent,
   type VersionRecord,
+  type ListedVersion,
 } from "../core/model.js";
 import type {
   AgentDispatchRepository,
@@ -139,6 +140,7 @@ import {
   restrictedScopeParameters,
   storedAccessSetting,
 } from "./restricted-access-storage.js";
+import {listedEntrySchema, listedEntrySql} from "./listed-entry.js";
 import {
   gitHistoryCopyPolicyDigest,
   gitHistoryJobId,
@@ -247,6 +249,7 @@ const artifactRowSchema = z.object({
 });
 const artifactListRowSchema = artifactRowSchema.extend({
   commentCount: z.coerce.number().int().nonnegative(),
+  entry: listedEntrySchema,
   versionCount: z.coerce.number().int().positive(),
 });
 const artifactTagRowSchema = z.object({artifactId: z.string(), tag: z.string()});
@@ -1744,7 +1747,8 @@ export class PostgresArtifactRepository implements
   async listArtifactVersions(
     projectId: string,
     artifactId: string,
-  ): Promise<readonly VersionRecord[]> {
+    includeEntry?: boolean,
+  ): Promise<readonly ListedVersion[]> {
     const installationId = this.#installationId;
     return this.#database.run(Effect.gen({self: this}, function*() {
       const artifact = yield* this.#readArtifactOrNull(
@@ -1765,12 +1769,13 @@ export class PostgresArtifactRepository implements
           content_token AS "contentToken",
           publisher_principal_id AS "publisherPrincipalId",
           project_id AS "projectId", created_at AS "createdAt"
+          ${listedEntrySql(includeEntry, "versions", "postgres")}
          FROM versions
          WHERE installation_id = $1 AND project_id = $2 AND artifact_id = $3
          ORDER BY number DESC`,
         [installationId, projectId, artifactId],
       );
-      return z.array(versionRowSchema).parse(rows);
+      return z.array(versionRowSchema.extend({entry: listedEntrySchema})).parse(rows);
     }));
   }
 
@@ -1841,6 +1846,7 @@ export class PostgresArtifactRepository implements
                 AND versions.project_id = artifacts.project_id
                 AND versions.artifact_id = artifacts.id
             ) AS "versionCount"
+            ${listedEntrySql(command.includeEntry, "artifacts", "postgres")}
           FROM artifacts
           WHERE installation_id = $1 AND project_id = $2
             AND deleted_at IS NULL

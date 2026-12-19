@@ -146,6 +146,8 @@ export interface ArtifactActionRecord {
 /** One active artifact with exact aggregate data needed by list surfaces. */
 export interface ArtifactListItem extends ArtifactRecord {
   readonly commentCount: number;
+  /** Requested preview metadata for the listed current version, without file bytes. */
+  readonly entry?: ListedEntry | undefined;
   readonly versionCount: number;
 }
 
@@ -176,6 +178,9 @@ export interface ManifestEntry {
   readonly size: number;
 }
 
+/** Identifies an entry file for a read in parallel with its full manifest. */
+export type ListedEntry = Pick<ManifestEntry, "mediaType" | "path" | "size">;
+
 export interface CanonicalManifest {
   readonly digest: string;
   readonly entryPath: string;
@@ -195,6 +200,11 @@ export interface VersionRecord {
   readonly publisherPrincipalId: string;
   readonly projectId: string;
   readonly routingMode: RoutingMode;
+}
+
+/** A history row can also carry the selected version's entry metadata. */
+export interface ListedVersion extends VersionRecord {
+  readonly entry?: ListedEntry | undefined;
 }
 
 /** One saved version together with the canonical manifest it references. */

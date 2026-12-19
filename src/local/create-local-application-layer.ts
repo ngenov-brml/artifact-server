@@ -348,9 +348,9 @@ export function createApplicationLayer(
             ),
           catch: (cause) => repositoryFailure("findVersionRecord", cause),
         }),
-      listArtifactVersions: (projectId, artifactId) =>
+      listArtifactVersions: (projectId, artifactId, includeEntry) =>
         Effect.tryPromise({
-          try: () => adapters.repository.listArtifactVersions(projectId, artifactId),
+          try: () => adapters.repository.listArtifactVersions(projectId, artifactId, includeEntry),
           catch: (cause) => repositoryFailure("listArtifactVersions", cause),
         }),
     },
