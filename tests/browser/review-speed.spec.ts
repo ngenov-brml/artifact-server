@@ -1,6 +1,7 @@
 import {expect, test} from "@playwright/test";
 
 import {localLogin, startBrowserFixture, stopBrowserFixture} from "./browser-fixture.js";
+import {createThreadOverApi} from "./comment-api.js";
 import {htmlFile, publishFiles} from "./review-files-fixture.js";
 
 function workspace(link: string): string {
@@ -8,6 +9,39 @@ function workspace(link: string): string {
   url.searchParams.delete("view");
   return url.href;
 }
+
+test("CMT-015-B CMT-016-B: Focus loads pins but waits for the discussion before reading sends or presence", async ({browser}) => {
+  const fixture = await startBrowserFixture(browser);
+  const {page} = fixture;
+  try {
+    await localLogin(fixture);
+    const guide = await publishFiles(fixture, [htmlFile("index.html", "Inlet")]);
+    await createThreadOverApi(fixture, {
+      artifactId: guide.artifact.id, versionId: guide.version.id, body: "Check the tide",
+      idempotencyKey: "focus-only-discussion",
+    });
+    const extra: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/v1/agents") extra.push("agents");
+      if (url.searchParams.get("dispatched") === "only") extra.push("sent");
+    });
+    await page.goto(guide.links.review);
+    const heading = page.frameLocator(".as-artifact-frame").frameLocator("iframe").getByRole("heading");
+    await expect(heading).toHaveText("Inlet");
+    const comments = page.getByRole("button", {name: "Comments 1 open"});
+    await expect(comments).toHaveAttribute("aria-expanded", "false");
+    expect(extra).toEqual([]);
+    await comments.click();
+    await expect(page.getByRole("article").filter({hasText: "Check the tide"})).toBeVisible();
+    await expect.poll(() => extra.toSorted()).toEqual(["agents", "sent"]);
+    await page.getByRole("button", {name: "Close comments"}).click();
+    await expect(comments).toHaveAttribute("aria-expanded", "false");
+    await expect(heading).toHaveText("Inlet");
+  } finally {
+    await stopBrowserFixture(fixture);
+  }
+});
 
 test("CMT-016-B CMT-015-B: a signed-in link reads its target during startup and history can fail independently", async ({browser}) => {
   const fixture = await startBrowserFixture(browser);

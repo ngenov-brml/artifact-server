@@ -62,6 +62,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   readonly principalId: string;
   readonly session: ReviewCommentSession;
   readonly versionId: string | null;
+  readonly visible?: boolean;
 }>(function ReviewCommentsInspector({
   canDeleteAny,
   canDispatch,
@@ -70,6 +71,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   principalId,
   session,
   versionId,
+  visible = true,
 }, ref) {
   const unanchored = new Set(session.unanchoredIds);
   const numbering = useMemo(() => new Map(
@@ -87,7 +89,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
     receipts,
     replies: sentReplies,
     threads: sentThreads,
-  } = useSentComments(session, versionId, view === "sent");
+  } = useSentComments(session, versionId, {panelOpen: visible, sentSelected: view === "sent"});
   const selectedCard = useRef<HTMLElement>(null);
   const commentsRoot = useRef<HTMLDivElement>(null);
   useCommentViewport(commentsRoot);
@@ -121,10 +123,11 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
     reload: reloadDispatchSurface,
   }), [reloadDispatchSurface]);
   useEffect(() => {
+    if (!visible) return undefined;
     void loadAgents();
     return () => { presenceRequest.current += 1; };
-  }, [loadAgents]);
-  useCommentPoll(loadAgents, session.projectId !== "");
+  }, [loadAgents, visible]);
+  useCommentPoll(loadAgents, visible && session.projectId !== "");
 
   const openThreads = session.threads.filter((thread) => thread.state === "open");
   const showSent = () => {

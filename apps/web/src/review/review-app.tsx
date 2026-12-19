@@ -1645,6 +1645,7 @@ function ArtifactReview({
                     ref={commentsInspectorRef}
                     session={comments}
                     versionId={selectedVersionId}
+                    visible={focusCommentsOpen}
                   />
                 </div>
               </aside>

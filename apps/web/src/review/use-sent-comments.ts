@@ -22,7 +22,7 @@ function emptySent(): SentComments {
 export function useSentComments(
   {artifactId, projectId, reload}: ReviewCommentSession,
   versionId: string | null,
-  visible: boolean,
+  {panelOpen, sentSelected}: {readonly panelOpen: boolean; readonly sentSelected: boolean},
 ) {
   const [sent, setSent] = useState(emptySent);
   const [loading, setLoading] = useState(false);
@@ -77,16 +77,22 @@ export function useSentComments(
     setError(null);
     setSent(emptySent());
     setLoading(false);
-    void load();
     return () => { request.current += 1; };
   }, [load]);
+
+  // Focus keeps the sheet mounted for drafts. Its list and agent controls
+  // are unused until it opens. Keep tracking a pending undo while hidden.
+  useEffect(() => {
+    if (panelOpen) void load(held.current.length > 0);
+  }, [load, panelOpen]);
 
   // A canceled or failed send can return to Open even while Sent is closed.
   const pending = sent.threads.some(({id}) => {
     const receipt = sent.receipts.get(id);
     return receipt !== undefined && dispatchIsCancelable(receipt.state);
   });
-  useCommentPoll(() => load(true), !loading && (visible || pending) && artifactId !== null && versionId !== null);
+  const watchSends = pending || (panelOpen && sentSelected);
+  useCommentPoll(() => load(true), !loading && watchSends && artifactId !== null && versionId !== null);
 
   return {...sent, error, loading, load};
 }
