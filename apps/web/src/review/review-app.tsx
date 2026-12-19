@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -128,6 +129,7 @@ export function ReviewApp() {
   const [sessionState, setSessionState] = useState<
     "loading" | "ready" | "unauthenticated"
   >("loading");
+  const [startInInteract, setStartInInteract] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [theme, setTheme] = useState<ReviewTheme>(readInitialTheme);
 
@@ -135,6 +137,7 @@ export function ReviewApp() {
     if (bootstrapInFlightRef.current) return;
     bootstrapInFlightRef.current = true;
     setSessionState("loading");
+    setStartInInteract(false);
     setError(null);
     initialArtifact.current = null;
     try {
@@ -219,6 +222,20 @@ export function ReviewApp() {
     window.addEventListener("artifact-session-expired", expire);
     return () => window.removeEventListener("artifact-session-expired", expire);
   }, [bootstrap]);
+
+  // Deep links start reading details while the gate is still on screen.
+  // Preserve an early Escape until the workspace can own the shortcut.
+  useLayoutEffect(() => {
+    if (inSettings || sessionState !== "loading" || readReviewLocation().artifactId === null) return undefined;
+    const interact = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing
+        && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        setStartInInteract(true);
+      }
+    };
+    window.addEventListener("keydown", interact);
+    return () => window.removeEventListener("keydown", interact);
+  }, [inSettings, sessionState]);
 
   useEffect(() => {
     document.documentElement.dataset["reviewTheme"] = theme;
@@ -325,6 +342,7 @@ export function ReviewApp() {
       onThemeChange={() => setTheme((current) => current === "moon" ? "dawn" : "moon")}
       projects={projects}
       session={session}
+      startInInteract={startInInteract}
       theme={theme}
     />
   );
@@ -336,6 +354,7 @@ function ArtifactReview({
   onThemeChange,
   projects,
   session,
+  startInInteract,
   theme,
 }: {
   readonly loadArtifact: (projectId: string, artifactId: string) => Promise<ArtifactDetails>;
@@ -343,6 +362,7 @@ function ArtifactReview({
   readonly onThemeChange: () => void;
   readonly projects: readonly Project[];
   readonly session: Session;
+  readonly startInInteract: boolean;
   readonly theme: ReviewTheme;
 }) {
   const initialLocation = useMemo(readReviewLocation, []);
@@ -378,7 +398,7 @@ function ArtifactReview({
     ? details.current
     : details !== null && loadedVersion?.version.id === selectedVersionId
       && loadedVersion.version.artifactId === selectedArtifactId ? loadedVersion : null;
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(initialLocation.artifactId !== null);
   const [detailError, setDetailError] = useState<Error | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("comments");
   const [opening, setOpening] = useState(false);
@@ -391,13 +411,13 @@ function ArtifactReview({
   // Markdown Preview or Source; kept while moving between versions and files.
   const [markdownSourceView, setMarkdownSourceView] = useState(false);
   const [htmlAnnotateModeActive, setHtmlAnnotateModeActive] = useState(
-    initialLocation.mode !== "interact",
+    !startInInteract && initialLocation.mode !== "interact",
   );
   // History restores the URL's mode; refreshing details preserves manual choices.
   const reviewModeContext = `${projectId}:${selectedArtifactId}:${modeOverride}:${reviewModeRestoration}`;
   const reviewModeInitializationRef = useRef({
     context: reviewModeContext,
-    initialized: initialLocation.mode !== null,
+    initialized: startInInteract || initialLocation.mode !== null,
   });
   const changeHtmlAnnotateMode = useCallback((
     active: boolean | ((current: boolean) => boolean),

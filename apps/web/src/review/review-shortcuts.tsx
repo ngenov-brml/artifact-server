@@ -1,7 +1,7 @@
 import {Dialog} from "@base-ui/react/dialog";
 import {Cancel01Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
-import {createContext, useEffect, useEffectEvent, useRef, useState} from "react";
+import {createContext, useEffectEvent, useLayoutEffect, useRef, useState} from "react";
 
 const storageKey = "artifact-review-single-key-shortcuts";
 
@@ -90,7 +90,7 @@ export function useReviewShortcuts(onCommand: (command: Command) => void) {
     event.preventDefault();
     if (!event.repeat || command === "next" || command === "previous") onCommand(command);
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const listener = (event: KeyboardEvent) => handle(event);
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
