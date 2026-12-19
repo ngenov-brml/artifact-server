@@ -15,23 +15,16 @@ import {
   removeOwnedLocalServiceRecord,
   writeLocalServiceRecord,
 } from "../local/local-service-record.js";
-import {startLocalServer} from "../local/start-local-server.js";
-import {
-  parseLinkRoots,
-  parseLinkedFilesMode,
-} from "../lifecycle/runtime-configuration.js";
 import {loadNodeGitHistoryConfiguration} from
   "../git-history/node-git-history-configuration.js";
 import {defaultCompletedRequestLogSampleRate} from
   "../observability/application-observability.js";
 import {runCliEffect} from "./run-cli-effect.js";
 import {localOwnerBrowserAccess} from "../core/browser-access.js";
-import {configureLifecycleCommands} from "./lifecycle-commands.js";
 import {configureCliAuthCommands} from "./cli-auth-commands.js";
 import {configureLinkCommand} from "./link-command.js";
 import {configureMcpOnboardingCommands} from "./mcp-onboarding-commands.js";
 import {configurePublishCommand} from "./publish-command.js";
-import {configureGitHistoryCommands} from "./git-history-commands.js";
 import {waitForProcessSignal} from "./wait-for-process-signal.js";
 import {configureOpenManagementCommand} from "./open-management-command.js";
 import {writeGitHistoryConfigurationWarnings} from
@@ -72,21 +65,28 @@ configureCliAuthCommands(program, {
 configurePublishCommand(program, {
   defaultProfileDirectory: defaultUserDataDirectory,
 });
-configureGitHistoryCommands(program, {
-  defaultProfileDirectory: defaultUserDataDirectory,
-});
 configureLinkCommand(program, {
   defaultProfileDirectory: defaultUserDataDirectory,
 });
 configureOpenManagementCommand(program, defaultUserDataDirectory);
 configureDirectLocalStart(program);
-configureLifecycleCommands(program, {build: productBuild});
 configureMcpOnboardingCommands(program, {
   defaultDataDirectory: defaultUserDataDirectory,
   productVersion: packageMetadata.version,
 });
 
 try {
+  // The local server, database drivers and cloud SDKs are expensive to load.
+  // Client commands need none of them. Root help and unknown commands still
+  // get the complete command tree, including suggestions.
+  if (!program.commands.some((command) => command.name() === process.argv[2])) {
+    const [{configureGitHistoryCommands}, {configureLifecycleCommands}] = await Promise.all([
+      import("./git-history-commands.js"),
+      import("./lifecycle-commands.js"),
+    ]);
+    configureGitHistoryCommands(program, {defaultProfileDirectory: defaultUserDataDirectory});
+    configureLifecycleCommands(program, {build: productBuild});
+  }
   await program.parseAsync();
 } catch (cause) {
   process.exitCode = 1;
@@ -108,6 +108,10 @@ function configureDirectLocalStart(programToConfigure: Command): void {
     )
     .addOption(new Option("--managed").hideHelp().default(false))
     .action(async (options: StartOptions) => {
+      const [{startLocalServer}, {parseLinkRoots, parseLinkedFilesMode}] = await Promise.all([
+        import("../local/start-local-server.js"),
+        import("../lifecycle/runtime-configuration.js"),
+      ]);
       const port = parsePort(options.port, options.managed);
       const dataDirectory = path.resolve(options.data);
       const apiToken = await loadOrCreateLocalCredential(
