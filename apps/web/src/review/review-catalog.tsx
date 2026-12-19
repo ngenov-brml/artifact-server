@@ -20,7 +20,7 @@ export function CatalogBrowser({
   readonly onSelect: (id: string, version: string) => void;
   readonly onReveal: () => void;
   readonly selectedArtifactId: string | null;
-  readonly versionCount: number;
+  readonly versionCount: number | null;
 }) {
   const {items, query, searchInput, setQuery, constrained, loading, nextCursor, error, scrollTop} = catalog;
   const pinned = !constrained && details !== null && !items.some(({artifact}) => artifact.id === details.artifact.id);
@@ -208,11 +208,13 @@ function CatalogRow({
   readonly commentCount: number | null;
   readonly onClick: () => void;
   readonly selected: boolean;
-  readonly versionCount: number;
+  readonly versionCount: number | null;
 }) {
   const isPublic = artifact.accessSetting === "public_link";
   const access = accessSettingLabel(artifact.accessSetting);
-  const versionLabel = `${versionCount} version${versionCount === 1 ? "" : "s"}`;
+  const versionLabel = versionCount === null
+    ? "Version total unavailable"
+    : `${versionCount} version${versionCount === 1 ? "" : "s"}`;
   const discussionLabel = commentCount === null
     ? "Comment total unavailable"
     : `${commentCount} comment${commentCount === 1 ? "" : "s"} across versions`;
@@ -238,8 +240,7 @@ function CatalogRow({
           <time dateTime={artifact.createdAt} title={formatTimestamp(artifact.createdAt)}>
             {catalogDate.format(new Date(artifact.createdAt))}
           </time>
-          <span aria-hidden="true">·</span>
-          <span>{versionLabel}</span>
+          {versionCount === null ? null : <><span aria-hidden="true">·</span><span>{versionLabel}</span></>}
         </span>
         {commentCount === 0 ? null : (
           <span className="as-artifact-card__counts" title={discussionLabel}>

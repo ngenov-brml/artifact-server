@@ -112,6 +112,18 @@ export function ReviewApp() {
   }, [session]);
   const accessContextRef = useRef<AccessContext | null>(null);
   const bootstrapInFlightRef = useRef(false);
+  const initialArtifact = useRef<{
+    readonly projectId: string;
+    readonly artifactId: string;
+    readonly request: Promise<ArtifactDetails>;
+  } | null>(null);
+  const loadArtifact = useCallback((projectId: string, artifactId: string): Promise<ArtifactDetails> => {
+    const pending = initialArtifact.current;
+    initialArtifact.current = null;
+    return pending?.projectId === projectId && pending.artifactId === artifactId
+      ? pending.request
+      : api.artifact(projectId, artifactId);
+  }, []);
   const [projects, setProjects] = useState<readonly Project[]>([]);
   const [sessionState, setSessionState] = useState<
     "loading" | "ready" | "unauthenticated"
@@ -124,7 +136,17 @@ export function ReviewApp() {
     bootstrapInFlightRef.current = true;
     setSessionState("loading");
     setError(null);
+    initialArtifact.current = null;
     try {
+      // A deep link already identifies its target. Overlap its authenticated
+      // read with startup, but only consume it after both session and project
+      // checks. An old 401 must never expire a newly minted local session.
+      const {projectId, artifactId} = readReviewLocation();
+      if (!inSettings && projectId && artifactId && artifactId !== "." && artifactId !== "..") {
+        const request = api.artifact(projectId, artifactId, "bootstrap");
+        void request.catch(() => undefined);
+        initialArtifact.current = {artifactId, projectId, request};
+      }
       const [loadedAccessContext, initialSession, initialProjects, screens] = await Promise.all([
         api.accessContext(),
         api.session().then(
@@ -146,20 +168,28 @@ export function ReviewApp() {
         && initialSession.cause instanceof ApiError
         && initialSession.cause.status === 401
       ) {
+        initialArtifact.current = null;
         await api.localOwnerSession();
         loadedSession = await api.session();
       } else {
         throw initialSession.cause;
       }
+      if (initialProjects.kind === "failed"
+        && !(initialSession.kind === "failed" && initialProjects.cause instanceof ApiError
+          && initialProjects.cause.status === 401)) {
+        throw initialProjects.cause;
+      }
       const loadedProjects = initialSession.kind === "authenticated"
         && initialProjects.kind === "loaded"
         ? initialProjects.value
         : await api.projects();
+      if (!loadedProjects.some((project) => project.id === projectId)) initialArtifact.current = null;
       setReviewSettings(() => screens?.ReviewSettings ?? null);
       setSession(loadedSession);
       setProjects(loadedProjects);
       setSessionState("ready");
     } catch (caught) {
+      initialArtifact.current = null;
       if (caught instanceof ApiError && caught.status === 401) {
         setSession(null);
         setSessionState("unauthenticated");
@@ -290,6 +320,7 @@ export function ReviewApp() {
 
   return (
     <ArtifactReview
+      loadArtifact={loadArtifact}
       onCreateProject={createProject}
       onThemeChange={() => setTheme((current) => current === "moon" ? "dawn" : "moon")}
       projects={projects}
@@ -300,12 +331,14 @@ export function ReviewApp() {
 }
 
 function ArtifactReview({
+  loadArtifact,
   onCreateProject,
   onThemeChange,
   projects,
   session,
   theme,
 }: {
+  readonly loadArtifact: (projectId: string, artifactId: string) => Promise<ArtifactDetails>;
   readonly onCreateProject: (name: string) => Promise<Project>;
   readonly onThemeChange: () => void;
   readonly projects: readonly Project[];
@@ -333,6 +366,8 @@ function ArtifactReview({
   const details = detailRecord?.artifact.id === selectedArtifactId
     && detailRecord.artifact.projectId === projectId ? detailRecord : null;
   const [versions, setVersions] = useState<readonly VersionListItem[]>([]);
+  const [historyError, setHistoryError] = useState<Error | null>(null);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const comparison = useVersionComparison(
     projectId, selectedArtifactId, versions, details?.artifact.currentVersionId,
   );
@@ -490,10 +525,12 @@ function ArtifactReview({
   const filteredOut = outsideResults && catalog.constrained && catalog.nextCursor === null;
 
   useEffect(() => {
+    setVersions([]);
+    setHistoryError(null);
     if (selectedArtifactId === null || projectId === "") {
       setDetails(null);
-      setVersions([]);
       setSelectedVersion(null);
+      setDetailLoading(false);
       return undefined;
     }
     let current = true;
@@ -501,15 +538,9 @@ function ArtifactReview({
 
     setDetailLoading(true);
     setDetailError(null);
-    const showDetailError = (cause: Error): void => {
-      setDetails(null);
-      setVersions([]);
-      setSelectedVersion(null);
-      setDetailError(cause);
-    };
     void (async () => {
       try {
-        const loadedDetails = await api.artifact(projectId, selectedArtifactId);
+        const loadedDetails = await loadArtifact(projectId, selectedArtifactId);
         if (!current) return;
         setDetails(loadedDetails);
         setSelectedVersionId((selected) => {
@@ -517,29 +548,45 @@ function ArtifactReview({
         });
       } catch (caught) {
         if (!current) return;
-        showDetailError(
+        setDetails(null);
+        setSelectedVersion(null);
+        setDetailError(
           caught instanceof Error ? caught : new Error("Artifact details failed."),
         );
       } finally {
         if (current) setDetailLoading(false);
       }
     })();
-    // The preview needs only the artifact; the version list arrives on its own.
+    return () => {
+      current = false;
+    };
+  }, [detailAttempt, loadArtifact, projectId, selectedArtifactId]);
+
+  // Catalog rows already include a count. Only an off-page pin needs a
+  // separate count before someone actually opens History.
+  const historyVisible = !focusMode && (
+    (inspectorTab === "history" && inspectorOpen)
+    || (outsideResults && !catalog.constrained && catalogOpen)
+  );
+  useEffect(() => {
+    if (!historyVisible || versions.length > 0 || selectedArtifactId === null || projectId === "") {
+      return undefined;
+    }
+    let current = true;
+    setHistoryError(null);
     void (async () => {
       try {
         const loadedVersions = await api.versions(projectId, selectedArtifactId);
         if (current) setVersions(loadedVersions);
       } catch (caught) {
         if (!current) return;
-        showDetailError(
-          caught instanceof Error ? caught : new Error("Artifact details failed."),
-        );
+        setHistoryError(caught instanceof Error ? caught : new Error("History could not be loaded."));
       }
     })();
     return () => {
       current = false;
     };
-  }, [detailAttempt, projectId, selectedArtifactId]);
+  }, [detailAttempt, historyAttempt, historyVisible, projectId, selectedArtifactId, versions.length]);
 
   const activeArtifact = useRef(selectedArtifactId);
   useEffect(() => {
@@ -1293,7 +1340,7 @@ function ArtifactReview({
             }}
             onSelect={selectArtifact}
             selectedArtifactId={selectedArtifactId}
-            versionCount={versions.length}
+            versionCount={versions.length || null}
           />
 
           <footer className="as-app-footer as-catalog__footer">
@@ -1650,8 +1697,6 @@ function ArtifactReview({
             )}
             {selectedArtifactId === null ? (
               <PreviewWelcome />
-            ) : detailLoading && details === null ? (
-              <PreviewWelcome description="Loading artifact metadata and immutable history." title="Reading artifact" />
             ) : detailError !== null && selectedVersion === null ? (
               <PreviewWelcome
                 action={detailError instanceof ApiError && [403, 404, 410].includes(detailError.status) ? (
@@ -1891,7 +1936,16 @@ function ArtifactReview({
                     <button aria-pressed={historyView === "versions"} onClick={() => setHistoryView("versions")} type="button">Versions</button>
                     <button aria-pressed={historyView === "activity"} onClick={() => setHistoryView("activity")} type="button">Activity</button>
                   </div>
-                  {historyView === "versions" ? (
+                  {historyError !== null ? (
+                    <div className="as-inspector-stack" role="alert">
+                      <InlineState description={historyError.message} title="History unavailable" />
+                      <button className="as-button" onClick={() => setHistoryAttempt((value) => value + 1)} type="button">
+                        Retry history
+                      </button>
+                    </div>
+                  ) : versions.length === 0 ? (
+                    <p className="as-inspector-empty" role="status">Loading history…</p>
+                  ) : historyView === "versions" ? (
                     <div className="as-inspector-stack">
                       {versions.length > 1 ? (
                         <CompareVersions comparison={comparison} onOpen={openHistoryFile} versions={versions} />

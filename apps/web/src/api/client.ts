@@ -787,12 +787,13 @@ async function request<T>(
   schema: z.ZodType<T>,
   path: string,
   init?: RequestInit,
+  session: "active" | "bootstrap" = "active",
 ): Promise<T> {
   const response = await fetch(path, {
     ...init,
     credentials: "same-origin",
   });
-  notifySessionExpiry(response);
+  if (session === "active") notifySessionExpiry(response);
   if (!response.ok) throw await parseFailure(response);
   if (noContentStatuses.has(response.status)) {
     throw new ApiError(
@@ -970,9 +971,11 @@ export const api = {
     if (search.trim() !== "") query.set("search", search.trim());
     return request(artifactPageSchema, `/api/v1/artifacts?${query}`);
   },
-  artifact: (projectId: string, artifactId: string) => request(
+  artifact: (projectId: string, artifactId: string, session: "active" | "bootstrap" = "active") => request(
     artifactDetailsSchema,
     `/api/v1/artifacts/${encodeURIComponent(artifactId)}?${projectQuery(projectId)}`,
+    undefined,
+    session,
   ),
   versions: (projectId: string, artifactId: string) => request(
     z.object({
