@@ -21,7 +21,9 @@ trap cleanup EXIT
 
 mkdir -p -- "$artifactserver_stage" "$artifactserver_output"
 
-pnpm --dir "$artifactserver_repository" build
+# A caller such as Vitest can export NODE_ENV=test. A packaged Review must
+# always use React's production runtime, including during installation tests.
+NODE_ENV=production pnpm --dir "$artifactserver_repository" build
 
 cp -- "$artifactserver_repository/package.json" "$artifactserver_stage/package.json"
 # Keep the root importer's exact dependency graph without making the staged
