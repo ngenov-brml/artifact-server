@@ -21,8 +21,8 @@ test.describe("Artifact review mode", () => {
     {defaultMode: "interact", linkMode: "annotate", expected: "annotate"},
     {defaultMode: "interact", linkMode: null, expected: "interact"},
     {defaultMode: "interact", linkMode: "ANNOTATE", expected: "interact"},
-    {defaultMode: undefined, linkMode: "invalid", expected: "annotate"},
-    {defaultMode: undefined, linkMode: null, expected: "annotate"},
+    {defaultMode: undefined, linkMode: "invalid", expected: "interact"},
+    {defaultMode: undefined, linkMode: null, expected: "interact"},
   ] as const) {
     const primary = scenario.defaultMode === "annotate" && scenario.linkMode === "interact";
     test(`${primary ? "PRV-006-B: " : ""}artifact review mode: ${scenario.defaultMode ?? "legacy"} default with ${scenario.linkMode ?? "no"} override starts ${scenario.expected}`, async ({browser}) => {
@@ -112,10 +112,12 @@ test.describe("Artifact review mode", () => {
       const invalid = normalReviewUrl(first.body.links.review);
       invalid.searchParams.set("mode", "invalid");
       await fixture.page.goto(invalid.href);
-      await expect(fixture.page.getByRole("button", {name: /^Annotate mode/u})).toHaveAttribute("aria-pressed", "true");
+      await expect(fixture.page.getByRole("button", {name: /^Interact mode/u})).toHaveAttribute("aria-pressed", "true");
       await expect.poll(() => new URL(fixture.page.url()).searchParams.has("mode")).toBe(false);
       const preview = fixture.page.frameLocator(".as-artifact-frame").locator("iframe");
       await expect(preview).toHaveAttribute("sandbox", "allow-scripts");
+      await fixture.page.getByRole("button", {name: "Annotate mode"}).click();
+      await expect(fixture.page.getByRole("button", {name: /^Annotate mode/u})).toHaveAttribute("aria-pressed", "true");
       await fixture.page.keyboard.press("Escape");
       await expect(fixture.page.getByRole("button", {name: /^Interact mode/u})).toHaveAttribute("aria-pressed", "true");
       await expect(preview).toHaveAttribute("sandbox", "allow-scripts");
@@ -209,12 +211,14 @@ test.describe("Artifact review mode", () => {
       });
       await localLogin(fixture);
       await fixture.page.goto(normalReviewUrl(first.body.links.review).href);
+      await expect(fixture.page.getByRole("button", {name: /^Interact mode/u})).toHaveAttribute("aria-pressed", "true");
+      await fixture.page.getByRole("button", {name: "Annotate mode"}).click();
       await expect(fixture.page.getByRole("button", {name: /^Annotate mode/u})).toHaveAttribute("aria-pressed", "true");
       await fixture.page.getByRole("button", {name: /Interact fixture/u}).click();
       await expect(fixture.page.getByRole("button", {name: /^Interact mode/u})).toHaveAttribute("aria-pressed", "true");
       await fixture.page.getByRole("button", {name: "Annotate mode"}).click();
       await fixture.page.getByRole("button", {name: /Annotate fixture/u}).click();
-      await expect(fixture.page.getByRole("button", {name: /^Annotate mode/u})).toHaveAttribute("aria-pressed", "true");
+      await expect(fixture.page.getByRole("button", {name: /^Interact mode/u})).toHaveAttribute("aria-pressed", "true");
     } finally {
       await stopBrowserFixture(fixture);
     }

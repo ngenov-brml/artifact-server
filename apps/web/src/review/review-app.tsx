@@ -421,13 +421,13 @@ function ArtifactReview({
   // Markdown Preview or Source; kept while moving between versions and files.
   const [markdownSourceView, setMarkdownSourceView] = useState(false);
   const [htmlAnnotateModeActive, setHtmlAnnotateModeActive] = useState(
-    !startInInteract && initialLocation.mode !== "interact",
+    !startInInteract && initialLocation.mode === "annotate",
   );
   // History restores the URL's mode; refreshing details preserves manual choices.
   const reviewModeContext = `${projectId}:${selectedArtifactId}:${modeOverride}:${reviewModeRestoration}`;
   const reviewModeInitializationRef = useRef({
     context: reviewModeContext,
-    initialized: startInInteract || initialLocation.mode !== null,
+    initialized: true,
   });
   const changeHtmlAnnotateMode = useCallback((
     active: boolean | ((current: boolean) => boolean),
@@ -439,18 +439,10 @@ function ArtifactReview({
     const initialization = reviewModeInitializationRef.current;
     if (initialization.context !== reviewModeContext) {
       initialization.context = reviewModeContext;
-      initialization.initialized = modeOverride !== null;
-      setHtmlAnnotateModeActive(modeOverride !== "interact");
-    }
-    if (
-      !initialization.initialized
-      && details?.artifact.id === selectedArtifactId
-      && details.artifact.projectId === projectId
-    ) {
       initialization.initialized = true;
-      setHtmlAnnotateModeActive(details.artifact.reviewMode !== "interact");
+      setHtmlAnnotateModeActive(modeOverride === "annotate");
     }
-  }, [details, modeOverride, projectId, reviewModeContext, selectedArtifactId]);
+  }, [modeOverride, reviewModeContext]);
   const [homeOpen, setHomeOpen] = useState(false);
   const openedForSelection = useRef(false);
   const focusCommentsButtonRef = useRef<HTMLButtonElement>(null);

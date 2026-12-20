@@ -146,7 +146,7 @@ export function ReviewShareControl({
                             setMode(next === "interact" || next === "annotate" ? next : null);
                           }}
                         >
-                          <option value="">Default ({details.artifact.reviewMode === "interact" ? "Interact" : "Annotate"})</option>
+                          <option value="">Default (Interact)</option>
                           <option value="interact">Interact</option>
                           <option value="annotate">Annotate</option>
                         </select>
