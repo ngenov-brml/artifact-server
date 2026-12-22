@@ -120,7 +120,7 @@ describe("Alchemy foundation plan", () => {
     const plan = await Test.run(
       scratch.plan(
         defineCloudflareFoundation(
-          validDeploymentInput,
+          {...validDeploymentInput, workerPlacementRegion: "aws:ap-southeast-1"},
           Redacted.make("test-only-runtime-token-value"),
           resolveZoneId,
         ),
@@ -188,6 +188,7 @@ describe("Alchemy foundation plan", () => {
         flags: ["nodejs_compat"],
       },
       crons: ["*/15 * * * *"],
+      placement: {region: "aws:ap-southeast-1"},
       domain: {
         name: validDeploymentInput.applicationDomain,
       },

@@ -48,4 +48,15 @@ describe("Cloudflare deployment boundary", () => {
 
     expect(result._tag).toBe("Failure");
   });
+
+  it("rejects a placement region outside the provider:region form", async () => {
+    const result = await Effect.runPromiseExit(
+      parseCloudflareDeploymentInput({
+        ...validDeploymentInput,
+        workerPlacementRegion: "Singapore",
+      }),
+    );
+
+    expect(result._tag).toBe("Failure");
+  });
 });

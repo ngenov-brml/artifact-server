@@ -258,6 +258,9 @@ export const defineCloudflareFoundation = Effect.fn(
     },
     tags: [...manifest.workerTags],
   };
+  if (input.workerPlacementRegion !== undefined) {
+    workerProps.placement = {region: input.workerPlacementRegion};
+  }
   if (input.ingress === "public") {
     const contentZoneId = yield* requireContentDnsZoneId(input);
     workerProps.domain = {
