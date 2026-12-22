@@ -7,7 +7,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 
-import {Effect, Option, Schema, type Redacted} from "effect";
+import {Effect, Option, Schedule, Schema, type Redacted} from "effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as HttpBody from "effect/unstable/http/HttpBody";
 import * as HttpClient from "effect/unstable/http/HttpClient";
@@ -28,7 +28,9 @@ import {
 const maximumFileCount = 10_000;
 const maximumManifestPathLength = 1_024;
 const defaultDirectoryEntryPath = "index.html";
-const uploadConcurrency = 4;
+/** Uploads spend most of their time waiting on the network, not the disk. */
+const uploadConcurrency = 12;
+const uploadRetryCount = 3;
 
 const mediaTypesByExtension = new Map<string, string>([
   [".aac", "audio/aac"],
@@ -373,7 +375,11 @@ export const publishPreparedPath = Effect.fn(
         plannedFile,
         requiredPreparedFile(publication.files, plannedFile.path),
         upload.uploadId,
-      ),
+      ).pipe(Effect.retry({
+        schedule: Schedule.exponential("250 millis").pipe(Schedule.jittered),
+        times: uploadRetryCount,
+        while: isTransientUploadFailure,
+      })),
       {concurrency: uploadConcurrency, discard: true},
     );
     return yield* commitUpload(
@@ -383,6 +389,14 @@ export const publishPreparedPath = Effect.fn(
       upload.commitUrl,
     );
 });
+
+/** Storing a declared file is idempotent, so a dropped or overloaded request can repeat. */
+function isTransientUploadFailure(
+  failure: FilePublicationInputError | FilePublicationProtocolError,
+): boolean {
+  if (failure._tag !== "FilePublicationProtocolError") return false;
+  return failure.status === null || failure.status === 429 || failure.status >= 500;
+}
 
 function effectiveCommitTarget(
   target: FilePublicationTarget,

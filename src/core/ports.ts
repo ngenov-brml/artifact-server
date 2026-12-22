@@ -36,6 +36,7 @@ import type {
   SourceBindingRecord,
   SourceFreshness,
   StagedUpload,
+  StagedUploadFile,
   ListedVersion,
   VersionContent,
 } from "./model.js";
@@ -759,6 +760,17 @@ export interface StagedUploadGrantRecord {
   readonly projectId: string;
 }
 
+/** One declared file and the state of the upload that owns it. */
+export interface StagedUploadSlot {
+  readonly expiresAt: string;
+  /** Null when the upload exists but never declared this storage token. */
+  readonly file: Pick<
+    StagedUploadFile["entry"],
+    "path" | "sha256" | "size"
+  > | null;
+  readonly status: StagedUpload["status"];
+}
+
 export interface StagedUploadRepository {
   createStagedUpload(command: CreateStagedUpload): Promise<StagedUpload>;
   findStagedUpload(
@@ -767,13 +779,20 @@ export interface StagedUploadRepository {
     principalId: string,
   ): Promise<StagedUpload | null>;
   findStagedUploadGrant(uploadId: string): Promise<StagedUploadGrantRecord | null>;
+  /** Read one file's slot, so storing a file never costs a read of every other file. */
+  findStagedUploadSlot(
+    projectId: string,
+    uploadId: string,
+    principalId: string,
+    storageToken: string,
+  ): Promise<StagedUploadSlot | null>;
   markStagedFileUploaded(
     projectId: string,
     uploadId: string,
     principalId: string,
     storageToken: string,
     uploadedAt: string,
-  ): Promise<StagedUpload>;
+  ): Promise<void>;
   listExpiredStagedUploads(
     expiredBefore: string,
     limit: number,

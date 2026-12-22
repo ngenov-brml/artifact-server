@@ -407,6 +407,7 @@ export class ArtifactRepositoryFailure extends Schema.TaggedError<ArtifactReposi
       "findPreviewLease",
       "findStagedUpload",
       "findStagedUploadGrant",
+      "findStagedUploadSlot",
       "findVersionContent",
       "deleteArtifact",
       "listAgentDispatches",

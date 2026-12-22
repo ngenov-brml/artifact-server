@@ -58,6 +58,26 @@ describe("staged upload grant storage on SQLite", () => {
     }
   });
 
+  test("reads one file's slot without exposing another principal's upload", async () => {
+    const repository = new SqliteArtifactRepository(databasePath);
+    try {
+      const projectId = await defaultProjectId(repository);
+      await repository.createStagedUpload(stagedUpload(projectId, "upl_slot", null));
+      const slot = (principalId: string, storageToken: string) =>
+        repository.findStagedUploadSlot(projectId, "upl_slot", principalId, storageToken);
+
+      expect(await slot("member_owner", "upl_slot_file")).toEqual({
+        expiresAt: "2026-10-12T09:00:00.000Z",
+        file: {path: "index.html", sha256: "b".repeat(64), size: 4},
+        status: "open",
+      });
+      expect(await slot("member_owner", "undeclared_file")).toMatchObject({file: null});
+      expect(await slot("another_member", "upl_slot_file")).toBeNull();
+    } finally {
+      repository.close();
+    }
+  });
+
   test("a schema 12 database gains the column with existing uploads left without a grant", async () => {
     const first = new SqliteArtifactRepository(databasePath);
     const projectId = await defaultProjectId(first);

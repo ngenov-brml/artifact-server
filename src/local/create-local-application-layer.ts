@@ -420,6 +420,17 @@ export function createApplicationLayer(
           try: () => adapters.repository.findStagedUploadGrant(uploadId),
           catch: (cause) => repositoryFailure("findStagedUploadGrant", cause),
         }),
+      findStagedUploadSlot: (projectId, uploadId, principalId, storageToken) =>
+        Effect.tryPromise({
+          try: () =>
+            adapters.repository.findStagedUploadSlot(
+              projectId,
+              uploadId,
+              principalId,
+              storageToken,
+            ),
+          catch: (cause) => repositoryFailure("findStagedUploadSlot", cause),
+        }),
       listExpiredStagedUploads: (expiredBefore, limit) =>
         Effect.tryPromise({
           try: () => adapters.repository.listExpiredStagedUploads(

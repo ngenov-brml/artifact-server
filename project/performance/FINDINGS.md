@@ -63,7 +63,13 @@ retrieval. A 2 MiB file measured 28–41 ms across bounded runs. A 48-file
 directory containing 4 KiB files measured 651–936 ms. A focused file-count
 curve using 2 KiB files measured 53 ms for 2 files, 210 ms for 12 files, and
 936 ms for 48 files. Increasing client upload concurrency from four to eight
-did not materially improve the result, so the production setting remains four.
+did not materially improve the result, because no network delay was involved.
+
+On Cloudflare each file waits on the network instead. A 229-file directory took
+about 40 seconds to upload at concurrency four, then 99 to 196 seconds to
+commit one blob at a time. The client now uploads twelve files at once, a commit
+writes six blobs at once, and storing a file reads only its own row. The local
+48-file directory fell from a 1,014 ms mean to 599 ms in the same session.
 
 The modern MCP iteration added 20 bounded `server/discover` calls and 20
 authenticated `artifact_list` calls at concurrency six. Two consecutive default
