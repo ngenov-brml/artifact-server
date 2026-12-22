@@ -296,6 +296,7 @@ test.describe("Native Markdown review", () => {
       await fixture.page.goto(`${reviewUrl(fixture, publication)}&view=focus`);
       await expect(document.getByRole("heading", {name: "Bundled document"})).toBeVisible();
       await fixture.page.setViewportSize({width: 375, height: 720});
+      await fixture.page.getByRole("button", {name: "Show viewer controls"}).click();
       const sourceTab = fixture.page.getByRole("tab", {name: "Source", exact: true});
       await expect(sourceTab).toBeVisible();
       const bounds = await sourceTab.boundingBox();

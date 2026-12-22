@@ -85,6 +85,7 @@ test.describe("Artifact review mode", () => {
         .toContain("mode=interact");
       await fixture.page.getByRole("button", {name: "Exit full screen", exact: true}).click();
       await fixture.page.goBack();
+      await fixture.page.getByRole("button", {name: "Show viewer controls"}).click();
       await expect(fixture.page.getByRole("button", {name: "Interact mode", exact: true})).toBeVisible();
       await fixture.page.goForward();
       await expect(fixture.page.getByRole("button", {name: /^Interact mode/u})).toHaveAttribute("aria-pressed", "true");
@@ -150,6 +151,7 @@ test.describe("Artifact review mode", () => {
       url.searchParams.set("mode", "interact");
       await fixture.page.goto(url.href);
       await fixture.page.getByRole("button", {name: "Full screen", exact: true}).click();
+      await fixture.page.getByRole("button", {name: "Show viewer controls"}).click();
       await expect(fixture.page.getByRole("button", {name: "Interact mode", exact: true})).toHaveAttribute("aria-pressed", "true");
       const annotate = fixture.page.getByRole("button", {name: "Annotate mode", exact: true});
       await annotate.click();

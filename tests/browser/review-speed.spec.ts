@@ -67,6 +67,7 @@ test("CMT-015-B CMT-016-B: Focus loads pins but waits for the discussion before 
     await page.goto(guide.links.review);
     const heading = page.frameLocator(".as-artifact-frame").frameLocator("iframe").getByRole("heading");
     await expect(heading).toHaveText("Inlet");
+    await page.getByRole("button", {name: "Show viewer controls"}).click();
     const comments = page.getByRole("button", {name: "Comments 1 open"});
     await expect(comments).toHaveAttribute("aria-expanded", "false");
     expect(extra).toEqual([]);

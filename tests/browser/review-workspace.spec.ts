@@ -24,6 +24,7 @@ test("CMT-015-B CMT-015-F CMT-021-B PUB-013-B: touch links leave every viewer ac
     });
     await page.goto(body.links.review);
     const bar = page.getByRole("toolbar", {name: "Artifact viewer controls"});
+    await page.getByRole("button", {name: "Show viewer controls"}).tap();
     await expect(bar.getByRole("button", {name: "Annotate mode"})).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const checkWidth = async (width: number): Promise<void> => {
