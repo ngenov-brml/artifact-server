@@ -24,6 +24,7 @@ test("VIS-002-B VIS-002-F ADM-005-F: an older Public links confirmation cannot w
     const editor = await context.newPage();
     await editor.setViewportSize({width: 320, height: 640});
     await editor.goto(new URL(address, server.baseUrl).href);
+    await editor.getByRole("button", {name: "Show viewer controls"}).tap();
     await editor.getByRole("button", {name: "Share", exact: true}).tap();
     const share = editor.getByRole("dialog", {name: "Share artifact"});
     await share.getByRole("button", {name: "Manage access"}).tap();

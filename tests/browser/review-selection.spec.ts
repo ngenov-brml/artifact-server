@@ -513,6 +513,7 @@ test("CMT-003-B CMT-003-F: margin pins sit near a centered column, leave neighbo
     await add(6, "last");
     await page.setViewportSize({width: 1440, height: 900});
     await page.goto(body.links.review);
+    await page.getByRole("button", {name: "Show viewer controls"}).tap();
     await page.getByRole("button", {name: "Interact mode"}).tap();
     const doc = page.frameLocator(".as-artifact-frame").frameLocator("iframe");
     const pins = doc.getByRole("button", {name: "5 comments here"});

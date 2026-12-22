@@ -415,7 +415,8 @@ function ArtifactReview({
   const [focusMode, setFocusMode] = useState(initialLocation.view === "focus");
   const [focusCommentsOpen, setFocusCommentsOpen] = useState(() => window.history.state === "review-comments");
   const sheetLocation = useRef<string | null>(focusCommentsOpen ? window.location.href : null);
-  const [focusControlsCollapsed, setFocusControlsCollapsed] = useState(false);
+  // Full screen opens with its controls folded, so they never cover the page.
+  const [focusControlsCollapsed, setFocusControlsCollapsed] = useState(true);
   const [focusOptionsOpen, setFocusOptionsOpen] = useState(false);
   const [focusControlsInstant, setFocusControlsInstant] = useState(false);
   // Markdown Preview or Source; kept while moving between versions and files.
@@ -1056,7 +1057,7 @@ function ArtifactReview({
       view: "focus",
     }));
     setFocusCommentsOpen(false);
-    setFocusControlsCollapsed(false);
+    setFocusControlsCollapsed(true);
     setFocusMode(true);
   }, [modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId]);
   const exitFocusMode = useCallback((): void => {
@@ -1070,7 +1071,7 @@ function ArtifactReview({
       view: null,
     }));
     setFocusCommentsOpen(false);
-    setFocusControlsCollapsed(false);
+    setFocusControlsCollapsed(true);
     setFocusMode(false);
   }, [modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId, setCatalogOpen]);
   const viewFiles = (): void => {

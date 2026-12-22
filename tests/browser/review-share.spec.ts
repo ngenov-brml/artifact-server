@@ -61,6 +61,7 @@ test("CMT-017-B CMT-017-F PRV-006-B AUTH-036-B: recipients open the shared file,
     await recipient.goto(review);
     const content = recipient.frameLocator(".as-artifact-frame").frameLocator("iframe");
     await expect(content.getByRole("heading", {name: "Nested first map"})).toBeVisible();
+    await recipient.getByRole("button", {name: "Show viewer controls"}).click();
     await expect(recipient.getByRole("button", {name: "Annotate mode"})).toBeVisible();
     await recipient.getByRole("button", {name: /Comments/u}).click();
     await expect(recipient.getByText("First version discussion")).toBeVisible();
@@ -95,6 +96,7 @@ test("CMT-017-F PRV-006-B: clipboard denial on a narrow phone selects the comple
     const url = new URL(first.links.review);
     url.searchParams.set("path", nestedPath);
     await page.goto(url.href);
+    await page.getByRole("button", {name: "Show viewer controls"}).tap();
     const trigger = page.getByRole("button", {name: "Share", exact: true});
     await trigger.tap();
     const share = page.getByRole("dialog", {name: "Share artifact"});
@@ -113,6 +115,7 @@ test("CMT-017-F PRV-006-B: clipboard denial on a narrow phone selects the comple
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
     await page.goto(url.href);
+    await page.getByRole("button", {name: "Show viewer controls"}).tap();
     await expect(page.getByRole("button", {name: "Interact mode"})).toBeVisible();
     await trigger.tap();
     await expect(share.getByRole("combobox", {name: "Open in"})).toHaveValue("interact");
@@ -219,6 +222,7 @@ test("CMT-017-B CMT-017-F: keyboard focus stays in Share until the user closes i
     });
     await page.setViewportSize({width: 320, height: 640});
     await page.goto(body.links.review);
+    await page.getByRole("button", {name: "Show viewer controls"}).click();
     const trigger = page.getByRole("button", {name: "Share", exact: true});
     await expect(trigger).toBeEnabled();
     await trigger.press("Enter");

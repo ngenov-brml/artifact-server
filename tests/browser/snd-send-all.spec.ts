@@ -135,6 +135,7 @@ test.describe("Review send-all", () => {
       await page.getByRole("button", {name: "Full screen", exact: true}).click();
       await page.setViewportSize({width: 320, height: 640});
       const bar = page.getByRole("toolbar", {name: "Artifact viewer controls"});
+      await page.getByRole("button", {name: "Show viewer controls"}).click();
       const allComments = bar.getByRole("button", {name: "Comments 101 open"});
       await expect(allComments).toContainText("99+");
       await expect(bar.getByRole("button")).toHaveCount(5);

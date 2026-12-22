@@ -472,6 +472,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.locator(".as-preview-panel").focus();
       await fixture.page.keyboard.press("f");
       await expect(fixture.page.getByRole("button", {name: "Exit full screen"})).toBeVisible();
+      await fixture.page.getByRole("button", {name: "Show viewer controls"}).click();
       await expect(fixture.page.getByRole("button", {name: "Annotate mode", exact: true}))
         .toHaveAttribute("aria-pressed", "true");
       await fixture.page.keyboard.press("Escape");
@@ -721,6 +722,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByRole("complementary", {name: "Artifact inspector"}))
         .toBeVisible();
       await fixture.page.getByRole("button", {name: "Full screen"}).click();
+      await fixture.page.getByRole("button", {name: "Show viewer controls"}).click();
       await fixture.page.getByRole("button", {name: /Comments/u}).click();
       expect(await fixture.page.locator(".as-focus-comments").evaluate((node) => ({
         transform: getComputedStyle(node).transform,
@@ -832,8 +834,6 @@ test.describe("Artifact Server frontend MVP", () => {
       const restoreFocusViewer = fixture.page.getByRole("button", {
         name: "Show viewer controls",
       });
-      await focusViewerControls.hover();
-      await fixture.page.getByRole("button", {name: "Hide viewer controls"}).click();
       await expect(focusViewerDock).toHaveAttribute("data-collapsed", "true");
       await expect(focusViewerControls).toBeHidden();
       await expect(restoreFocusViewer).toBeInViewport({ratio: 1});
@@ -851,6 +851,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.reload();
       await expect(fixture.page.getByRole("button", {name: "Exit full screen"}))
         .toBeVisible();
+      await expect(focusViewerDock).toHaveAttribute("data-collapsed", "true");
 
       await fixture.page.getByRole("button", {name: "Exit full screen"}).click();
       expect(new URL(fixture.page.url()).searchParams.has("view")).toBe(false);
@@ -899,6 +900,7 @@ test.describe("Artifact Server frontend MVP", () => {
       );
 
       await fixture.page.getByRole("button", {name: "Full screen"}).click();
+      await fixture.page.getByRole("button", {name: "Show viewer controls"}).click();
       const focusControls = fixture.page.getByRole("toolbar", {
         name: "Artifact viewer controls",
       });
@@ -1219,6 +1221,7 @@ test.describe("Artifact Server frontend MVP", () => {
       await share.getByRole("button", {name: "Close Share"}).click();
 
       await fixture.page.getByRole("button", {name: "Full screen"}).click();
+      await fixture.page.getByRole("button", {name: "Show viewer controls"}).click();
       const focusControls = fixture.page.getByRole("toolbar", {
         name: "Artifact viewer controls",
       });

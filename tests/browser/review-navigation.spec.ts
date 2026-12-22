@@ -300,6 +300,7 @@ test("DRF-001-B CMT-015-F: Back closes a phone discussion without losing the rep
     await page.setViewportSize({width: 390, height: 844});
     await page.goto(guide.links.review);
     const doc = documentIn(page);
+    await page.getByRole("button", {name: "Show viewer controls"}).tap();
     await page.getByRole("button", {name: "Annotate mode"}).tap();
     await doc.locator("#dock").scrollIntoViewIfNeeded();
     const marker = doc.locator("button[data-plannotator-marker]");
@@ -376,6 +377,7 @@ test("CMT-015-B: viewer controls stay readable over black, white and patterned p
       await page.goto(guide.links.review);
       const tools = page.getByRole("toolbar", {name: "Artifact viewer controls"});
       const exit = page.getByRole("button", {name: "Exit full screen"});
+      await page.getByRole("button", {name: "Show viewer controls"}).click();
       await expect(tools).toBeInViewport({ratio: 1});
       await expect(tools).toHaveCSS("background-color", /^rgb\(/u);
       await expect.poll(async () => {
