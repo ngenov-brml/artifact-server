@@ -45,6 +45,9 @@ const installationName = Schema.String.check(
 const cloudflareArtifactsNamespace = Schema.String.check(
   Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/u),
 );
+const workerPlacementRegion = Schema.String.check(
+  Schema.isPattern(/^(?:aws|azure|gcp):[a-z0-9-]{1,64}$/u),
+);
 const installationId = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u),
 );
@@ -214,6 +217,12 @@ export const CloudflareCloudDeploymentInput = Schema.Struct({
   stage: identifier,
   stateStore: Schema.Literals(["cloudflare", "local"]),
   target: Schema.Literal("cloudflare"),
+  /**
+   * Cloud region nearest the D1 primary, such as `aws:ap-southeast-1`. The
+   * Worker then runs there instead of near each visitor, because one request
+   * makes several database round trips.
+   */
+  workerPlacementRegion: Schema.optionalKey(workerPlacementRegion),
 });
 export interface CloudflareCloudDeploymentInput extends Schema.Schema.Type<
   typeof CloudflareCloudDeploymentInput
