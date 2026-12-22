@@ -125,6 +125,7 @@ import type {
   SourceBindingRepository,
   SourceBindingWrite,
   StagedUploadGrantRecord,
+  StagedUploadSlot,
   StagedUploadRepository,
 } from "../core/ports.js";
 import {
@@ -158,6 +159,7 @@ import {
   storedAccessSetting,
 } from "./restricted-access-storage.js";
 import {listedEntrySchema, listedEntrySql} from "./listed-entry.js";
+import {stagedUploadSlotRowSchema} from "./staged-upload-slot.js";
 import {
   defaultGitHistoryMaximumCopiedFiles,
   type GitHistoryLimits,
@@ -2615,6 +2617,28 @@ export class SqliteArtifactRepository implements
     });
   }
 
+  findStagedUploadSlot(
+    projectId: string,
+    uploadId: string,
+    principalId: string,
+    storageToken: string,
+  ): Promise<StagedUploadSlot | null> {
+    return Promise.resolve().then(() => {
+      const row = this.#database
+        .prepare(
+          `SELECT upload.status, upload.expires_at AS expiresAt,
+            file.path, file.sha256, file.size
+          FROM staged_uploads AS upload
+          LEFT JOIN staged_upload_files AS file
+            ON file.upload_id = upload.id AND file.storage_token = ?
+          WHERE upload.project_id = ? AND upload.id = ?
+            AND upload.principal_id = ?`,
+        )
+        .get(storageToken, projectId, uploadId, principalId);
+      return stagedUploadSlotRowSchema.nullable().parse(row ?? null);
+    });
+  }
+
   listExpiredStagedUploads(
     expiredBefore: string,
     limit: number,
@@ -2669,7 +2693,7 @@ export class SqliteArtifactRepository implements
     principalId: string,
     storageToken: string,
     uploadedAt: string,
-  ): Promise<StagedUpload> {
+  ): Promise<void> {
     return Promise.resolve().then(() =>
       this.#transaction(() => {
         this.#assertProjectActive(projectId);
@@ -2719,7 +2743,6 @@ export class SqliteArtifactRepository implements
             message: "The staged upload file does not exist.",
           });
         }
-        return this.#readStagedUpload(projectId, uploadId, principalId);
       }),
     );
   }

@@ -109,6 +109,7 @@ import type {
   RestoreArtifactVersion,
   SetProjectArchive,
   StagedUploadGrantRecord,
+  StagedUploadSlot,
   StagedUploadRepository,
   UpdateCommentReply,
   UpdateCommentThread,
@@ -141,6 +142,7 @@ import {
   storedAccessSetting,
 } from "./restricted-access-storage.js";
 import {listedEntrySchema, listedEntrySql} from "./listed-entry.js";
+import {stagedUploadSlotRowSchema} from "./staged-upload-slot.js";
 import {
   gitHistoryCopyPolicyDigest,
   gitHistoryJobId,
@@ -2377,13 +2379,38 @@ export class PostgresArtifactRepository implements
     }));
   }
 
+  async findStagedUploadSlot(
+    projectId: string,
+    uploadId: string,
+    principalId: string,
+    storageToken: string,
+  ): Promise<StagedUploadSlot | null> {
+    const installationId = this.#installationId;
+    return this.#database.run(Effect.gen(function*() {
+      const sql = yield* SqlClient;
+      const rows = yield* sql`SELECT upload.status,
+          upload.expires_at AS "expiresAt",
+          file.path, file.sha256, file.size
+        FROM staged_uploads AS upload
+        LEFT JOIN staged_upload_files AS file
+          ON file.installation_id = upload.installation_id
+          AND file.upload_id = upload.id
+          AND file.storage_token = ${storageToken}
+        WHERE upload.installation_id = ${installationId}
+          AND upload.project_id = ${projectId}
+          AND upload.id = ${uploadId}
+          AND upload.principal_id = ${principalId}`;
+      return stagedUploadSlotRowSchema.nullable().parse(rows[0] ?? null);
+    }));
+  }
+
   async markStagedFileUploaded(
     projectId: string,
     uploadId: string,
     principalId: string,
     storageToken: string,
     uploadedAt: string,
-  ): Promise<StagedUpload> {
+  ): Promise<void> {
     const installationId = this.#installationId;
     return this.#database.run(Effect.gen({self: this}, function*() {
       const sql = yield* SqlClient;
@@ -2427,7 +2454,7 @@ export class PostgresArtifactRepository implements
             message: "The staged upload file does not exist.",
           });
         }
-        return yield* this.#readStagedUpload(projectId, uploadId, principalId);
+        return undefined;
       }));
     }));
   }

@@ -176,7 +176,11 @@ function declaredFiles(variant = "publish") {
     const path = index === 0
       ? "index.html"
       : `assets/file-${String(index).padStart(3, "0")}.html`;
-    const source = `<h1>Chunked ${variant} file ${index}</h1>`;
+    // The last five files share their bytes, so one commit stores one blob for
+    // several paths while other blobs are written beside it.
+    const source = `<h1>Chunked ${variant} file ${
+      Math.min(index, publishedFileCount - 5)
+    }</h1>`;
     const bytes = new TextEncoder().encode(source);
     return {
       mediaType: "text/html; charset=utf-8",

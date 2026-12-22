@@ -149,7 +149,13 @@ describe("upload grants: staged upload service", () => {
         uploadId: upload.id,
       })
     );
-    expect(uploaded.files[0]?.uploadedAt).not.toBeNull();
+    expect(uploaded).toEqual({path: slot.entry.path, uploadId: upload.id});
+    const persisted = await repository.findStagedUpload(
+      upload.projectId,
+      upload.id,
+      upload.principalId,
+    );
+    expect(persisted?.files[0]?.uploadedAt).toEqual(expect.any(String));
   });
 
   test("refuses a wrong grant, another upload's grant, an unknown upload, and the wrong project alike", async () => {

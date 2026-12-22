@@ -29,6 +29,7 @@ import type {
   OpenedStagedFile,
   StagedFileWrite,
   StagedUploadGrantRecord,
+  StagedUploadSlot,
   StoredBlob,
 } from "../core/ports.js";
 import { uploadGrantDigestsEqual } from "../core/upload-grant.js";
@@ -66,6 +67,12 @@ export interface UploadStagedFileCommand {
   readonly principal: Principal;
   readonly projectId?: string | null;
   readonly storageToken: string;
+  readonly uploadId: string;
+}
+
+/** The declared file whose exact bytes one upload request stored. */
+export interface StoredStagedFile {
+  readonly path: string;
   readonly uploadId: string;
 }
 
@@ -130,6 +137,12 @@ export interface StagedUploadRepositoryPort {
   findStagedUploadGrant(
     uploadId: string,
   ): Effect.Effect<StagedUploadGrantRecord | null, ArtifactRepositoryFailure>;
+  findStagedUploadSlot(
+    projectId: string,
+    uploadId: string,
+    principalId: string,
+    storageToken: string,
+  ): Effect.Effect<StagedUploadSlot | null, ArtifactRepositoryFailure>;
   markStagedFileUploaded(
     projectId: string,
     uploadId: string,
@@ -137,7 +150,7 @@ export interface StagedUploadRepositoryPort {
     storageToken: string,
     uploadedAt: string,
   ): Effect.Effect<
-    StagedUpload,
+    void,
     | UploadNotFound
     | UploadClosed
     | UploadFileNotFound
@@ -207,10 +220,10 @@ interface StagedUploadOperations {
   ) => Effect.Effect<CreatedStagedUploadWithGrant, StagedUploadFailure>;
   readonly uploadFile: (
     command: UploadStagedFileCommand,
-  ) => Effect.Effect<StagedUpload, StagedUploadFailure>;
+  ) => Effect.Effect<StoredStagedFile, StagedUploadFailure>;
   readonly uploadFileWithGrant: (
     command: UploadStagedFileWithGrantCommand,
-  ) => Effect.Effect<StagedUpload, StagedUploadFailure>;
+  ) => Effect.Effect<StoredStagedFile, StagedUploadFailure>;
 }
 
 /** Owns the principal-bound upload lifecycle before immutable publication. */
@@ -319,61 +332,66 @@ function makeStagedUploadService(
 
   const storeFile = Effect.fn("StagedUploadService.storeFile")(
     function*(
-    upload: StagedUpload,
+    uploadId: string,
     principalId: string,
     projectId: string,
     storageToken: string,
     body: ReadableStream<Uint8Array>,
-  ): Effect.fn.Return<StagedUpload, StagedUploadFailure> {
-      const uploadStartedAt = yield* dependencies.clock.now;
-      yield* ensureUploadAcceptsFiles(upload, uploadStartedAt);
-      const file = upload.files.find(
-        (candidate) => candidate.storageToken === storageToken,
+  ): Effect.fn.Return<StoredStagedFile, StagedUploadFailure> {
+      const slot = yield* dependencies.uploads.findStagedUploadSlot(
+        projectId,
+        uploadId,
+        principalId,
+        storageToken,
       );
-      if (file === undefined) {
+      if (slot === null) {
+        return yield* new UploadNotFound({
+          message: "The staged upload does not exist.",
+        });
+      }
+      const uploadStartedAt = yield* dependencies.clock.now;
+      yield* ensureUploadAcceptsFiles(slot, uploadStartedAt);
+      const file = slot.file;
+      if (file === null) {
         return yield* new UploadFileNotFound({
           message: "The staged upload file does not exist.",
         });
       }
 
-      const signal = abortSignalUntil(upload.expiresAt, uploadStartedAt);
+      const signal = abortSignalUntil(slot.expiresAt, uploadStartedAt);
       yield* dependencies.staging.put({
         body,
-        sha256: file.entry.sha256,
+        sha256: file.sha256,
         signal,
-        size: file.entry.size,
-        storageToken: file.storageToken,
-        uploadId: upload.id,
+        size: file.size,
+        storageToken,
+        uploadId,
       }).pipe(Effect.catch((error) => Effect.fail(signal.aborted
         ? new UploadExpired({message: "The staged upload has expired."})
         : error)));
       const uploadedAt = DateTime.formatIso(yield* dependencies.clock.now);
-      return yield* dependencies.uploads.markStagedFileUploaded(
+      yield* dependencies.uploads.markStagedFileUploaded(
         projectId,
-        upload.id,
+        uploadId,
         principalId,
-        file.storageToken,
+        storageToken,
         uploadedAt,
       );
+      return {path: file.path, uploadId};
     },
   );
 
   const uploadFile = Effect.fn("StagedUploadService.uploadFile")(
     function*(
     command: UploadStagedFileCommand,
-  ): Effect.fn.Return<StagedUpload, StagedUploadFailure> {
+  ): Effect.fn.Return<StoredStagedFile, StagedUploadFailure> {
       yield* authorization.requirePublicationPreparation(command.principal);
       const project = yield* projects.resolveActiveProject({
         principal: command.principal,
         projectId: command.projectId ?? null,
       });
-      const upload = yield* requiredUpload(
-        project.id,
-        command.uploadId,
-        command.principal.id,
-      );
       return yield* storeFile(
-        upload,
+        command.uploadId,
         command.principal.id,
         project.id,
         command.storageToken,
@@ -386,7 +404,7 @@ function makeStagedUploadService(
     "StagedUploadService.uploadFileWithGrant",
   )(function*(
     command: UploadStagedFileWithGrantCommand,
-  ): Effect.fn.Return<StagedUpload, StagedUploadFailure> {
+  ): Effect.fn.Return<StoredStagedFile, StagedUploadFailure> {
     // Permission was checked when the grant was issued and is checked again
     // at commit; the grant itself only lets the declared bytes in.
     const record = yield* dependencies.uploads.findStagedUploadGrant(
@@ -411,13 +429,8 @@ function makeStagedUploadService(
         message: "The project is archived and cannot accept new work.",
       });
     }
-    const upload = yield* requiredUpload(
-      record.projectId,
-      command.uploadId,
-      record.principalId,
-    );
     return yield* storeFile(
-      upload,
+      command.uploadId,
       record.principalId,
       record.projectId,
       command.storageToken,
@@ -570,7 +583,7 @@ function expirePublicationAtDeadline<A, E>(
 }
 
 function ensureUploadAcceptsFiles(
-  upload: StagedUpload,
+  upload: Pick<StagedUpload, "expiresAt" | "status">,
   now: DateTime.Utc,
 ): Effect.Effect<void, UploadClosed | UploadExpired> {
   if (upload.status !== uploadStatuses.open) {
@@ -582,7 +595,7 @@ function ensureUploadAcceptsFiles(
 }
 
 function ensureUploadNotExpired(
-  upload: StagedUpload,
+  upload: Pick<StagedUpload, "expiresAt">,
   now: DateTime.Utc,
 ): Effect.Effect<void, UploadExpired> {
   const expiresAt = DateTime.makeUnsafe(upload.expiresAt);

@@ -293,6 +293,44 @@ describe("file publication client", () => {
     }
   });
 
+  test("repeats an overloaded file upload and reports a refused one at once", async () => {
+    const filePath = path.join(fixtureDirectory, "retry.txt");
+    await writeFile(filePath, "retry fixture");
+
+    const overloaded = await startUploadServer([503, 429, 200]);
+    try {
+      const outcome = await executeClient(
+        overloaded.origin,
+        installation.apiToken,
+        newArtifactCommand(filePath),
+      );
+      // The server refuses the commit, so reaching it proves the upload recovered.
+      expect(outcome).toMatchObject({
+        error: {operation: "commit_upload", status: 500},
+        success: false,
+      });
+      expect(overloaded.receivedBodies).toEqual(Array(3).fill("retry fixture"));
+    } finally {
+      await closeServer(overloaded.server);
+    }
+
+    const refusing = await startUploadServer([409, 200]);
+    try {
+      const outcome = await executeClient(
+        refusing.origin,
+        installation.apiToken,
+        newArtifactCommand(filePath),
+      );
+      expect(outcome).toMatchObject({
+        error: {operation: "upload_file", status: 409},
+        success: false,
+      });
+      expect(refusing.receivedBodies).toHaveLength(1);
+    } finally {
+      await closeServer(refusing.server);
+    }
+  });
+
   test("uses deterministic media types and a safe binary fallback", () => {
     expect([
       mediaTypeForPath("index.HTML"),
@@ -369,6 +407,54 @@ async function startUnsafeUploadPlanServer(): Promise<{
       projectId: "prj_default",
       uploadId: "unsafe-upload-plan",
     }));
+}
+
+/** Serve one single-file upload plan, answer each PUT with the next status, and refuse the commit. */
+async function startUploadServer(putStatuses: readonly number[]): Promise<{
+  readonly origin: string;
+  readonly receivedBodies: string[];
+  readonly server: Server;
+}> {
+  const receivedBodies: string[] = [];
+  const started = await startResponseServer((origin) => JSON.stringify({
+    commitUrl: `${origin}/commit`,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    files: [{
+      method: "PUT",
+      path: "retry.txt",
+      size: 13,
+      uploadUrl: `${origin}/upload`,
+    }],
+    manifestDigest: "0".repeat(64),
+    projectId: "prj_default",
+    uploadId: "retried-upload",
+  }));
+  const planListeners = started.server.listeners("request");
+  started.server.removeAllListeners("request");
+  started.server.on("request", (request, response) => {
+    if (request.url === "/commit") {
+      request.resume();
+      response.writeHead(500).end();
+      return;
+    }
+    if (request.method !== "PUT") {
+      for (const listener of planListeners) listener.call(started.server, request, response);
+      return;
+    }
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const status = putStatuses[receivedBodies.length] ?? 200;
+      receivedBodies.push(Buffer.concat(chunks).toString("utf8"));
+      response.writeHead(status, {"Content-Type": "application/json"});
+      response.end(JSON.stringify({
+        path: "retry.txt",
+        status: "verified",
+        uploadId: "retried-upload",
+      }));
+    });
+  });
+  return {...started, receivedBodies};
 }
 
 async function startResponseServer(

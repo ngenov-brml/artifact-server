@@ -178,6 +178,11 @@ export class PublishArtifactService extends Context.Service<
     );
 }
 
+/**
+ * Files copied into immutable storage at once. Each copy waits on one storage
+ * request at a time, and a Cloudflare Worker allows six waiting requests.
+ */
+const blobWriteConcurrency = 6;
 const artifactNameSchema = Schema.Trim.check(Schema.isLengthBetween(1, 200));
 const decodeArtifactName = Schema.decodeUnknownEffect(artifactNameSchema);
 
@@ -192,8 +197,13 @@ function makePublishArtifactService(
       files: readonly PublicationFileSource[],
     ): Effect.fn.Return<void, BlobStorageFailure | StagingStorageFailure> {
       const sources = publicationSourcesByPath(manifest, files);
+      // Blobs are content-addressed, so files with equal bytes need one write.
+      // Writing them at the same time would also race for the same object.
+      const uniqueEntries = [...new Map(
+        manifest.entries.map((entry) => [entry.sha256, entry] as const),
+      ).values()];
       yield* Effect.forEach(
-        manifest.entries,
+        uniqueEntries,
         (entry) => {
           const source = sources.get(entry.path);
           if (source === undefined) {
@@ -214,7 +224,7 @@ function makePublishArtifactService(
             }),
           );
         },
-        {concurrency: 1, discard: true},
+        {concurrency: blobWriteConcurrency, discard: true},
       );
     },
   );

@@ -134,6 +134,7 @@ import {
   publicLinkInventoryRowSchema,
   publicLinkPageFromRows,
 } from "../../../src/storage/public-link-inventory-row.js";
+import {stagedUploadSlotRowSchema} from "../../../src/storage/staged-upload-slot.js";
 import {
   gitHistoryJobId,
   gitHistoryJobKinds,
@@ -2290,6 +2291,15 @@ export function createD1ArtifactRepository(
       `).bind(uploadId).first();
       return stagedUploadGrantRowSchema.nullable().parse(row ?? null);
     },
+    findStagedUploadSlot: async (projectId, uploadId, principalId, storageToken) =>
+      stagedUploadSlotRowSchema.nullable().parse(await database.prepare(`
+        SELECT upload.status, upload.expires_at AS expiresAt,
+          file.path, file.sha256, file.size
+        FROM staged_uploads AS upload
+        LEFT JOIN staged_upload_files AS file
+          ON file.upload_id = upload.id AND file.storage_token = ?
+        WHERE upload.project_id = ? AND upload.id = ? AND upload.principal_id = ?
+      `).bind(storageToken, projectId, uploadId, principalId).first()),
     markStagedFileUploaded: async (
       projectId,
       uploadId,
@@ -2297,8 +2307,7 @@ export function createD1ArtifactRepository(
       storageToken,
       uploadedAt,
     ) => {
-      const [result, ...snapshot] = await database.batch([
-        database.prepare(`
+      const result = await database.prepare(`
           UPDATE staged_upload_files SET uploaded_at = ?
           WHERE upload_id = ? AND storage_token = ? AND EXISTS (
             SELECT 1 FROM staged_uploads u JOIN projects p ON p.id = u.project_id
@@ -2306,12 +2315,11 @@ export function createD1ArtifactRepository(
               AND u.principal_id = ? AND u.status = 'open' AND u.expires_at > ?
               AND p.installation_id = ? AND p.archived_at IS NULL
           )
-        `).bind(uploadedAt, uploadId, storageToken, projectId, principalId, uploadedAt, installationId),
-        ...stagedUploadStatements(projectId, uploadId, principalId),
-      ]);
-      const upload = stagedUploadFromResults(snapshot);
-      if (result?.meta.changes !== 1) {
+        `).bind(uploadedAt, uploadId, storageToken, projectId, principalId, uploadedAt, installationId)
+        .run();
+      if (result.meta.changes !== 1) {
         await assertProjectActive(projectId);
+        const upload = await readStagedUploadOrNull(projectId, uploadId, principalId);
         if (upload === null) throw new UploadNotFound({message: "The staged upload does not exist."});
         if (upload.status !== uploadStatuses.open) {
           throw new UploadClosed({message: "The staged upload is already committed."});
@@ -2321,8 +2329,6 @@ export function createD1ArtifactRepository(
         }
         throw new UploadFileNotFound({message: "The staged upload file does not exist."});
       }
-      if (upload === null) throw new Error("The staged upload disappeared.");
-      return upload;
     },
 
     commitNewArtifact: async (command: CommitNewArtifact) => {
